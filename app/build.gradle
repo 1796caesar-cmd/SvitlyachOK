@@ -7,9 +7,16 @@ android {
         applicationId 'ua.svitlyachok.app'
         minSdk 26
         targetSdk 34
-        versionCode 2
-        versionName '0.1.1'
+        versionCode 3
+        versionName '0.1.2'
+    }
+    buildFeatures { buildConfig true }
+    defaultConfig {
+        buildConfigField 'String', 'UPDATE_REPOSITORY', '"' + (System.getenv('GITHUB_REPOSITORY') ?: '1796caesar-cmd/SvitlyachOK') + '"'
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
-dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }
+dependencies {
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
+    implementation 'androidx.core:core:1.13.1'
+}

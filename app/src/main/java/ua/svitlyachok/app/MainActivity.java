@@ -20,18 +20,20 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class MainActivity extends Activity {
+    private AppUpdater updater;
     final int BG=0xff06172d, BLUE=0xff0b416e, DARK=0xff092443, EDGE=0xff317db3, YELLOW=0xffffd324, WHITE=0xfff5f9ff, MUTED=0xffa9c9e8;
     LinearLayout root, body; TextView timer; int page=0, period=0; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування"}; final String[] icons={"⌂","▤","▥","⚙"};
     final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"demo_events".equals(k)))h.post(this::render);};
     final Runnable tick=new Runnable(){public void run(){if(timer!=null){Store.Event e=latest();timer.setText(e==null?"—:—:—":clock(System.currentTimeMillis()-e.time));}h.postDelayed(this,1000);}};
-    @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);PushService.channels(this);Store.prefs(this).registerOnSharedPreferenceChangeListener(change);showSplash();h.postDelayed(()->{if(isFinishing()||isDestroyed())return;splash=false;render();firebase();},1150);}
+    @Override public void onCreate(Bundle b){super.onCreate(b);updater=new AppUpdater(this);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);PushService.channels(this);Store.prefs(this).registerOnSharedPreferenceChangeListener(change);showSplash();h.postDelayed(()->{if(isFinishing()||isDestroyed())return;splash=false;render();firebase();if(Store.prefs(this).getBoolean("auto_update_check",true))updater.check(false);},1150);}
     @Override protected void onStart(){super.onStart();h.removeCallbacks(tick);h.post(tick);if(!splash)render();}
-    @Override protected void onResume(){super.onResume();if(!splash&&page==3&&backgroundPage)render();}
+    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();if(!splash&&page==3&&backgroundPage)render();}
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(!splash&&page==3&&backgroundPage)render();}
     @Override public void onBackPressed(){if(backgroundPage){backgroundPage=false;render();}else super.onBackPressed();}
+    @Override protected void onPause(){if(updater!=null)updater.pause();super.onPause();}
     @Override protected void onStop(){h.removeCallbacks(tick);super.onStop();}
-    @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);super.onDestroy();}
+    @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);if(updater!=null)updater.close();super.onDestroy();}
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     boolean demo(){return Store.prefs(this).getBoolean("demo",false);}
     ArrayList<Store.Event> events(){return Store.events(this,demo());}
@@ -68,8 +70,14 @@ public class MainActivity extends Activity {
     void settings(){add(body,button("⚙  Фонова робота  ›",true,()->{backgroundPage=true;render();}),12);toggle("Сповіщення","notify",true);toggle("Звук сповіщень","sound",true);add(body,button("Дозволити сповіщення Android",false,this::permission),14);add(body,button("Тестове сповіщення",true,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permission();return;}if(!Store.prefs(this).getBoolean("notify",true)){Toast.makeText(this,"Увімкніть сповіщення",Toast.LENGTH_SHORT).show();return;}PushService.notice(this,"СвітлячОК · Тест","Сповіщення працюють. Це тест, не відключення світла.");}),14);
         LinearLayout d=tile(body,false);d.addView(text("Моя розетка",20,WHITE,true));add(d,text("Назва: "+Store.prefs(this).getString("name","Дім"),15,MUTED,false),8);add(d,text("Device ID: "+(Store.prefs(this).getString("device_id","").isEmpty()?"не задано":Store.prefs(this).getString("device_id","")),13,MUTED,false),5);add(d,button("Налаштувати пристрій",true,this::device),12);
         LinearLayout f=tile(body,false);f.addView(text("Push через Firebase",19,WHITE,true));add(f,text(FirebaseApp.getApps(this).isEmpty()?"Не налаштовано: потрібен google-services.json":"Firebase налаштовано. Для подій потрібен сервер Tuya.",14,MUTED,false),8);add(f,button("Скопіювати FCM token",false,()->{String token=Store.prefs(this).getString("token","");if(token.isEmpty()){firebase();Toast.makeText(this,"Токен ще недоступний",Toast.LENGTH_SHORT).show();}else{((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("FCM token",token));Toast.makeText(this,"Токен скопійовано. Не публікуйте його.",Toast.LENGTH_SHORT).show();}}),12);
+        LinearLayout updates=tile(body,false);updates.addView(text("Оновлення додатка",20,WHITE,true));
+        add(updates,text("Версія: "+BuildConfig.VERSION_NAME+" · збірка "+BuildConfig.VERSION_CODE,14,MUTED,false),6);
+        add(updates,button("Перевірити оновлення",true,()->updater.check(true)),10);
+        add(updates,button("Встановити завантажене оновлення",false,()->updater.installCached()),9);
+        add(updates,button("Доступ до приватного GitHub",false,()->updater.configureToken()),9);
+        toggle("Перевіряти оновлення при запуску","auto_update_check",true);
         add(body,button(demo()?"Вимкнути демонстрацію":"Увімкнути демонстрацію",false,()->{boolean b=!demo();Store.prefs(this).edit().putBoolean("demo",b).apply();if(b&&Store.events(this,true).isEmpty()){long n=System.currentTimeMillis();Store.add(this,true,n-4*3600000L,true);Store.add(this,true,n-3*3600000L,false);Store.add(this,true,n-3600000L,true);}render();}),14);
-        if(demo())add(body,button("Імітувати зміну стану",true,()->{Store.Event e=latest();Store.add(this,true,System.currentTimeMillis(),e==null||!e.online);render();}),14);LinearLayout about=tile(body,false);about.addView(text("СвітлячОК · 0.1.1",17,YELLOW,true));add(about,text("Подієвий режим · без постійного опитування.\nДані можуть бути неповними, якщо сервер або інтернет недоступні.",13,MUTED,false),8);}
+        if(demo())add(body,button("Імітувати зміну стану",true,()->{Store.Event e=latest();Store.add(this,true,System.currentTimeMillis(),e==null||!e.online);render();}),14);LinearLayout about=tile(body,false);about.addView(text("СвітлячОК · "+BuildConfig.VERSION_NAME,17,YELLOW,true));add(about,text("Подієвий режим · без постійного опитування.\nДані можуть бути неповними, якщо сервер або інтернет недоступні.",13,MUTED,false),8);}
     Uri appUri(){return Uri.parse("package:"+getPackageName());}
     boolean launchSetting(Intent i){try{startActivity(i);return true;}catch(RuntimeException e){return false;}}
     void appDetails(){if(!launchSetting(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,appUri())))launchSetting(new Intent(Settings.ACTION_SETTINGS));}
