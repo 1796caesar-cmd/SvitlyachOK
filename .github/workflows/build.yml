@@ -1,29 +1,98 @@
 name: Build Android APK
-on: [workflow_dispatch, push]
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
 permissions:
-  contents: read
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: android-actions/setup-android@v3
+
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Automatic version
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
+          VERSION_NAME="0.1.$((GITHUB_RUN_NUMBER + 1))"
+
+          sed -i -E "s/versionCode [0-9]+/versionCode $VERSION_CODE/" app/build.gradle
+          sed -i -E "s/versionName '[^']*'/versionName '$VERSION_NAME'/" app/build.gradle
+
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
       - name: Optional Firebase configuration
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json; fi
-      - name: Build
-        run: gradle :app:assembleDebug
-      - uses: actions/upload-artifact@v4
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
+      - name: Build Release APK
+        run: gradle :app:assembleRelease
+
+      - name: Sign APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SVITLYACHOK_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SVITLYACHOK_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SVITLYACHOK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SVITLYACHOK_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+
+          "$TOOLS/zipalign" -P 16 -f 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$RUNNER_TEMP/aligned.apk"
+
+          "$TOOLS/apksigner" sign \
+            --ks "$RUNNER_TEMP/release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "SvitlyachOK-$VERSION_NAME.apk" \
+            "$RUNNER_TEMP/aligned.apk"
+
+          "$TOOLS/apksigner" verify "SvitlyachOK-$VERSION_NAME.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: SvitlyachOK-0.1.1-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: SvitlyachOK-${{ env.VERSION_NAME }}
+          path: SvitlyachOK-${{ env.VERSION_NAME }}.apk
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v$VERSION_NAME"
+          APK="SvitlyachOK-$VERSION_NAME.apk"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --target "$GITHUB_SHA" \
+              --title "СвітлячОК $VERSION_NAME" \
+              --generate-notes
+          fi
