@@ -36,15 +36,19 @@ public class MonitorService extends Service {
         PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         String title=checking?"Перевіряємо статус…":"Статус світла невідомий";
         String body=checking?"":"Очікуємо відновлення зв’язку";
+        int icon=R.drawable.ic_sun_unknown;
+        int accent=0xff9db3cc;
         if(live){
             ArrayList<Store.Event> events=Store.events(this);
             if(!events.isEmpty()){
                 Store.Event last=events.get(events.size()-1);
                 title=last.online?"Світло є":"Світла немає";
+                icon=last.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off;
+                accent=last.online?0xffffd324:0xff9db3cc;
                 body="Станом на "+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date());
             }
         }
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_notice)
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(icon).setColor(accent)
                 .setContentTitle(title).setContentText(body).setContentIntent(pi)
                 .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
     }
