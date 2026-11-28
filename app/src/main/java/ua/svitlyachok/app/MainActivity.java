@@ -57,24 +57,52 @@ public class MainActivity extends Activity {
         else {ScrollView scroll=new ScrollView(this);contentScroll=scroll;scroll.setFillViewport(false);scroll.setClipToPadding(true);scroll.setClipChildren(true);scroll.setVerticalScrollBarEnabled(false);body.setPadding(dp(4),dp(3),dp(4),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));FrameLayout viewport=new FrameLayout(this);viewport.setClipChildren(true);viewport.setClipToPadding(true);viewport.addView(scroll,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));if(oldY>0)scroll.post(()->scroll.scrollTo(0,oldY));}
         if(page==0)home();else if(page==1)history();else if(page==2)statistics();else if(backgroundPage)backgroundSettings();else settings();
         LinearLayout nav=horizontal();nav.setPadding(0,dp(5),0,dp(3));for(int i=0;i<4;i++){final int j=i;LinearLayout item=vertical();item.setGravity(Gravity.CENTER);item.setPadding(dp(2),dp(7),dp(2),dp(7));raised(item,i==page,false);TextView ic=text(icons[i],24,i==page?BG:MUTED,true);center(ic);item.addView(ic);TextView t=text(tabs[i],10,i==page?BG:WHITE,true);center(t);item.addView(t);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);nav.addView(item,lp);press(item,()->{if(j==3&&page!=3)Arrays.fill(sections,false);page=j;backgroundPage=false;render();});}root.addView(nav);}
-    /** The dashboard is measured at its preferred size, then uniformly fitted into
-     * the actual space between the header and bottom menu. No scrolling or clipping. */
+    /** Use the full viewport when the dashboard fits; scale down only when
+     * its natural minimum exceeds the available height. Never center a short
+     * dashboard as a block: weighted tiles share the available space. */
     final class HomeFit extends android.view.ViewGroup {
         int naturalW,naturalH; float factor=1f;
         HomeFit(){super(MainActivity.this);setClipChildren(true);setClipToPadding(true);}
-        @Override protected void onMeasure(int ws,int hs){int w=MeasureSpec.getSize(ws),h=MeasureSpec.getSize(hs);setMeasuredDimension(w,h);if(getChildCount()==0)return;View child=getChildAt(0);child.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));naturalW=child.getMeasuredWidth();naturalH=child.getMeasuredHeight();factor=naturalH==0?1f:Math.min(1f,h/(float)naturalH);}
-        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){if(getChildCount()==0)return;View child=getChildAt(0);child.layout(0,0,naturalW,naturalH);child.setPivotX(naturalW/2f);child.setPivotY(0);child.setScaleX(factor);child.setScaleY(factor);child.setTranslationY(Math.max(0,(getHeight()-naturalH*factor)/2f));}
+        @Override protected void onMeasure(int ws,int hs){
+            int w=MeasureSpec.getSize(ws),height=MeasureSpec.getSize(hs);
+            setMeasuredDimension(w,height);if(getChildCount()==0)return;
+            View child=getChildAt(0);
+            child.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+            int minimum=child.getMeasuredHeight();
+            factor=minimum>height&&minimum>0?height/(float)minimum:1f;
+            // When there is spare space, measure at the exact viewport height.
+            // LinearLayout distributes it to the status, statistics and schedule.
+            if(factor==1f)child.measure(MeasureSpec.makeMeasureSpec(w,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY));
+            else if(factor>0f){
+                // For unusually long schedules or small screens, preserve full
+                // width by measuring in a larger logical viewport before scaling.
+                int logicalWidth=(int)Math.ceil(w/(double)factor);
+                int logicalHeight=(int)Math.floor(height/(double)factor);
+                child.measure(MeasureSpec.makeMeasureSpec(logicalWidth,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+                int required=child.getMeasuredHeight();
+                if(required<=logicalHeight)child.measure(MeasureSpec.makeMeasureSpec(logicalWidth,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(logicalHeight,MeasureSpec.EXACTLY));
+                else factor=Math.min(factor,height/(float)required);
+            }
+            naturalW=child.getMeasuredWidth();naturalH=child.getMeasuredHeight();
+        }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            if(getChildCount()==0)return;View child=getChildAt(0);
+            child.layout(0,0,naturalW,naturalH);child.setPivotX(0);child.setPivotY(0);
+            child.setScaleX(factor);child.setScaleY(factor);
+            child.setTranslationX(Math.max(0,(getWidth()-naturalW*factor)/2f));child.setTranslationY(0);
+        }
     }
-    LinearLayout compactTile(LinearLayout parent,boolean active,int top,int pad){LinearLayout l=vertical();l.setPadding(dp(10),dp(pad),dp(10),dp(pad));raised(l,false,active);add(parent,l,top);return l;}
+    void addWeighted(LinearLayout parent,View child,int top,float weight){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2,weight);lp.topMargin=dp(top);parent.addView(child,lp);}
+    LinearLayout compactTile(LinearLayout parent,boolean active,int top,int pad,float weight){LinearLayout l=vertical();l.setPadding(dp(12),dp(pad),dp(12),dp(pad));raised(l,false,active);addWeighted(parent,l,top,weight);return l;}
     void home(){Store.Event e=MonitorService.connected?latest():null;
-        LinearLayout card=compactTile(body,e!=null&&e.online,5,9);card.setGravity(Gravity.CENTER);
-        ImageView lamp=new ImageView(this);lamp.setImageResource(e==null?R.drawable.ic_sun_unknown:e.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off);lamp.setColorFilter(e!=null&&e.online?YELLOW:MUTED);card.addView(lamp,new LinearLayout.LayoutParams(dp(46),dp(46)));
-        TextView state=text(e==null?"Статус невідомий":e.online?"Світло є":"Світла немає",26,e!=null&&e.online?YELLOW:WHITE,true);center(state);card.addView(state);
-        TextView subtitle=text(e==null?"Перевірте підключення в налаштуваннях":(e.snapshot?"Перевірено: ":"З ")+date(e.time),12,MUTED,false);center(subtitle);add(card,subtitle,2);
-        timer=text(e==null?"—:—:—":clock(System.currentTimeMillis()-e.time),34,YELLOW,true);center(timer);add(card,timer,3);
-        TextView descr=text(e==null?"Статус розетки невідомий":e.online?"Світло є протягом":"Світла немає протягом",13,WHITE,false);center(descr);add(card,descr,0);
-        long now=System.currentTimeMillis(),start=start(0);long[] st=Store.stats(events(),start,now);LinearLayout row=horizontal();statTile(row,"Сьогодні без світла",st[2]==0?"—":st[0]==0?"0 хв":shortDuration(st[0]));statTile(row,"Відключень сьогодні",st[2]==0?"—":String.valueOf(st[1]));add(body,row,8);outages.showHome(body);}
-    void statTile(LinearLayout row,String label,String value){LinearLayout l=vertical();l.setPadding(dp(7),dp(7),dp(7),dp(7));raised(l,false,false);TextView t=text(label,12,MUTED,true);center(t);l.addView(t);TextView v=text(value,20,YELLOW,true);center(v);add(l,v,3);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);row.addView(l,lp);}
+        LinearLayout card=compactTile(body,e!=null&&e.online,5,12,1.1f);card.setGravity(Gravity.CENTER);
+        ImageView lamp=new ImageView(this);lamp.setImageResource(e==null?R.drawable.ic_sun_unknown:e.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off);lamp.setColorFilter(e!=null&&e.online?YELLOW:MUTED);card.addView(lamp,new LinearLayout.LayoutParams(dp(60),dp(60)));
+        TextView state=text(e==null?"Статус невідомий":e.online?"Світло є":"Світла немає",30,e!=null&&e.online?YELLOW:WHITE,true);center(state);card.addView(state);
+        TextView subtitle=text(e==null?"Перевірте підключення в налаштуваннях":(e.snapshot?"Перевірено: ":"З ")+date(e.time),14,MUTED,false);center(subtitle);add(card,subtitle,3);
+        timer=text(e==null?"—:—:—":clock(System.currentTimeMillis()-e.time),44,YELLOW,true);center(timer);add(card,timer,5);
+        TextView descr=text(e==null?"Статус розетки невідомий":e.online?"Світло є протягом":"Світла немає протягом",15,WHITE,false);center(descr);add(card,descr,0);
+        long now=System.currentTimeMillis(),start=start(0);long[] st=Store.stats(events(),start,now);LinearLayout row=horizontal();statTile(row,"Сьогодні без світла",st[2]==0?"—":st[0]==0?"0 хв":shortDuration(st[0]));statTile(row,"Відключень сьогодні",st[2]==0?"—":String.valueOf(st[1]));addWeighted(body,row,9,0.45f);outages.showHome(body);}
+    void statTile(LinearLayout row,String label,String value){LinearLayout l=vertical();l.setGravity(Gravity.CENTER);l.setPadding(dp(7),dp(10),dp(7),dp(10));raised(l,false,false);TextView t=text(label,14,MUTED,true);center(t);l.addView(t);TextView v=text(value,25,YELLOW,true);center(v);add(l,v,4);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);row.addView(l,lp);}
     void eventTile(ArrayList<Store.Event>a,int i){Store.Event e=a.get(i);LinearLayout l=tile(body,false);l.addView(text(e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло",17,WHITE,true));
         LinearLayout line=horizontal();TextView when=text(date(e.time),13,MUTED,false);when.setMaxLines(1);when.setHorizontallyScrolling(false);when.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);line.addView(when,new LinearLayout.LayoutParams(0,dp(23),1));
         if(e.online&&i>0&&!a.get(i-1).online&&!e.snapshot&&!a.get(i-1).snapshot){TextView dur=text("Без зв’язку: "+shortDuration(e.time-a.get(i-1).time),13,YELLOW,true);dur.setMaxLines(1);dur.setHorizontallyScrolling(false);dur.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);dur.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(23),1);lp.leftMargin=dp(4);line.addView(dur,lp);}
@@ -84,12 +112,37 @@ public class MainActivity extends Activity {
     void statistics(){LinearLayout row=horizontal();String[] labels={"День","Тиждень","Місяць"};for(int i=0;i<3;i++){final int k=i;TextView b=button(labels[i],i==period,()->{period=k;render();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(3),0,dp(3),0);row.addView(b,lp);}add(body,row,15);long now=System.currentTimeMillis(),from=start(period);long[] s=Store.stats(events(),from,now);LinearLayout l=tile(body,false);l.addView(text("Без світла (за статусом розетки)",16,MUTED,true));add(l,text(s[2]==0?"Немає даних":duration(s[0]),30,YELLOW,true),9);add(l,text("Кількість відключень: "+(s[2]==0?"—":s[1]),18,WHITE,true),15);add(l,text("Розрахунок за отриманими подіями: "+duration(s[2]),13,MUTED,false),8);
         LinearLayout bar=horizontal();long span=Math.max(1,now-from);float unknown=Math.max(0,span-s[2])/(float)span;float off=s[0]/(float)span;float on=Math.max(0,s[2]-s[0])/(float)span;for(int i=0;i<3;i++){float weight=new float[]{unknown,on,off}[i];if(weight<=0)continue;View v=new View(this);v.setBackgroundColor(new int[]{0xff52677d,0xff1878ba,YELLOW}[i]);bar.addView(v,new LinearLayout.LayoutParams(0,dp(20),weight));}add(l,bar,15);add(l,text("Сірий — невідомо · синій — онлайн · жовтий — офлайн. Пропущені події можуть вплинути на розрахунок.",12,MUTED,false),8);}
     void toggle(LinearLayout parent,String title,String key,boolean def){Switch sw=new Switch(this);sw.setText(title);sw.setTextSize(16);sw.setTextColor(WHITE);sw.setChecked(Store.prefs(this).getBoolean(key,def));sw.setOnCheckedChangeListener((b,v)->Store.prefs(this).edit().putBoolean(key,v).apply());add(parent,sw,10);}
+    String backupLabel(int seconds){return seconds<60?seconds+" сек":(seconds/60)+" хв";}
+    void backupSettings(LinearLayout parent){
+        SharedPreferences prefs=Store.prefs(this);
+        Switch sw=new Switch(this);sw.setText("Резервна перевірка");sw.setTextSize(16);sw.setTextColor(WHITE);
+        sw.setChecked(prefs.getBoolean("tuya_backup_check",false));add(parent,sw,10);
+        LinearLayout options=vertical();add(parent,options,5);
+        add(options,text("Інтервал перевірки",14,MUTED,true),2);
+        final TextView choice=button("Кожні "+backupLabel(MonitorService.backupSeconds(this))+"  ▾",false,()->{});
+        choice.setOnClickListener(v->{
+            int[] seconds=MonitorService.BACKUP_SECONDS;
+            String[] labels=new String[seconds.length];int selected=0;
+            int current=MonitorService.backupSeconds(this);
+            for(int i=0;i<seconds.length;i++){labels[i]=backupLabel(seconds[i]);if(seconds[i]==current)selected=i;}
+            new AlertDialog.Builder(this).setTitle("Інтервал резервної перевірки")
+                .setSingleChoiceItems(labels,selected,(dialog,which)->{
+                    prefs.edit().putInt(MonitorService.BACKUP_INTERVAL_KEY,seconds[which]).apply();
+                    choice.setText("Кожні "+backupLabel(seconds[which])+"  ▾");dialog.dismiss();
+                }).setNegativeButton("Скасувати",null).show();
+        });
+        add(options,choice,5);
+        add(options,text("Коротші інтервали можуть збільшувати витрати батареї та кількість запитів до Tuya.",12,MUTED,false),6);
+        options.setVisibility(sw.isChecked()?View.VISIBLE:View.GONE);
+        sw.setOnCheckedChangeListener((b,on)->{prefs.edit().putBoolean("tuya_backup_check",on).apply();options.setVisibility(on?View.VISIBLE:View.GONE);});
+        add(parent,text("Необов’язкова перевірка, якщо MQTT пропустить подію. За замовчуванням вимкнена.",12,MUTED,false),6);
+    }
     LinearLayout section(String title,int index){LinearLayout l=tile(body,false);LinearLayout header=horizontal();header.addView(text(title,20,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView arrow=text(sections[index]?"⌃":"⌄",23,YELLOW,true);header.addView(arrow);l.addView(header);LinearLayout content=vertical();content.setVisibility(sections[index]?View.VISIBLE:View.GONE);add(l,content,3);press(header,()->{sections[index]=!sections[index];content.setVisibility(sections[index]?View.VISIBLE:View.GONE);arrow.setText(sections[index]?"⌃":"⌄");});return content;}
     void settings(){LinearLayout notices=section("🔔  Сповіщення",0);toggle(notices,"Сповіщення","notify",true);toggle(notices,"Звук сповіщень","sound",true);add(notices,button("Дозволити сповіщення Android",false,this::permission),10);add(notices,button("Тестове сповіщення",true,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permission();return;}if(!Store.prefs(this).getBoolean("notify",true)){Toast.makeText(this,"Увімкніть сповіщення",Toast.LENGTH_SHORT).show();return;}PushService.notice(this,"СвітлячОК · Тест","Сповіщення працюють. Це тест, не відключення світла.");}),10);
         LinearLayout d=section("🔌  Пристрій",1);add(d,text("Назва: "+Store.prefs(this).getString("name","Дім"),15,MUTED,false),8);add(d,text("Device ID: "+(Store.prefs(this).getString("device_id","").isEmpty()?"не задано":Store.prefs(this).getString("device_id","")),13,MUTED,false),5);add(d,text(TuyaClient.hasSession(this)?"Smart Life: авторизовано":"Smart Life: не підключено",15,YELLOW,true),8);
         add(d,text(Store.prefs(this).getString("monitor_status","Моніторинг не запущено"),13,MUTED,false),6);
         if(!TuyaClient.hasSession(this))add(d,button("Підключити Smart Life",true,tuya::login),12);
-        else {add(d,button("Знайти мої розетки",true,tuya::devices),12);add(d,button(Store.prefs(this).getBoolean("monitor_enabled",false)?"Зупинити моніторинг":"Почати моніторинг",true,tuya::toggle),10);if(Store.prefs(this).getBoolean("monitor_enabled",false))add(d,button("Перевірити статус",false,()->{MonitorService.requestCheck();Toast.makeText(this,"Запит на перевірку",Toast.LENGTH_SHORT).show();}),10);add(d,button("Від’єднати Smart Life",false,tuya::disconnect),10);toggle(d,"Резервна перевірка кожні 5 хв","tuya_backup_check",false);add(d,text("Необов’язкова перевірка, якщо MQTT пропустить подію. За замовчуванням вимкнена.",12,MUTED,false),6);}
+        else {add(d,button("Знайти мої розетки",true,tuya::devices),12);add(d,button(Store.prefs(this).getBoolean("monitor_enabled",false)?"Зупинити моніторинг":"Почати моніторинг",true,tuya::toggle),10);if(Store.prefs(this).getBoolean("monitor_enabled",false))add(d,button("Перевірити статус",false,()->{MonitorService.requestCheck();Toast.makeText(this,"Запит на перевірку",Toast.LENGTH_SHORT).show();}),10);add(d,button("Від’єднати Smart Life",false,tuya::disconnect),10);backupSettings(d);}
         add(d,button("⚙  Фонова робота  ›",false,()->{backgroundPage=true;render();}),12);add(d,text("Статус розетки — непряма ознака наявності світла. За відсутності зв’язку статистика може бути неповною.",12,MUTED,false),8);
         LinearLayout schedule=section("⚡  Графік відключень",2);outages.showSettings(schedule);
         LinearLayout updates=tile(body,false);updates.addView(text("↓  Оновлення",20,WHITE,true));add(updates,text("Версія: "+BuildConfig.VERSION_NAME+" · збірка "+BuildConfig.VERSION_CODE,13,MUTED,false),6);add(updates,button("Перевірити оновлення",true,()->updater.check(true)),10);}

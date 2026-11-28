@@ -72,18 +72,20 @@ final class OutageSchedule {
     }
     private void display(List<Window> list){
         label.setVisibility(View.GONE);windows.removeAllViews();windows.setVisibility(View.VISIBLE);
-        if(list.isEmpty())a.add(windows,centered("Відключень не заплановано",16,a.WHITE,true),3);
+        if(list.isEmpty())a.addWeighted(windows,centered("Відключень не заплановано",18,a.WHITE,true),5,1f);
         boolean dense=list.size()>7;
+        boolean roomy=list.size()<=3;
         LinearLayout pair=null;
         for(int i=0;i<list.size();i++){
             Window w=list.get(i);
-            LinearLayout row=a.horizontal();a.raised(row,false,false);row.setElevation(a.dp(3));row.setPadding(a.dp(dense?4:8),a.dp(dense?2:4),a.dp(dense?4:8),a.dp(dense?2:4));
-            TextView time=centered(clock(w.from)+" – "+clock(w.to),dense?14:20,w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,dense?14:20,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:29),1));
-            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:13,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
-            if(dense){if(i%2==0){pair=a.horizontal();a.add(windows,pair,3);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
-            else a.add(windows,row,4);
+            LinearLayout row=a.horizontal();a.raised(row,false,false);row.setElevation(a.dp(3));row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
+            int timeSize=dense?14:roomy?25:22;
+            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
+            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:roomy?17:15,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
+            if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
+            else a.addWeighted(windows,row,roomy?7:4,1f);
         }
-        LinearLayout summary=a.horizontal();TextView title=a.text("Усього за графіком:",13,a.WHITE,true);summary.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView total=a.text(durationMinutes(totalMinutes(list,false)),18,a.YELLOW,true);total.setGravity(android.view.Gravity.END);summary.addView(total);a.add(windows,summary,6);
+        LinearLayout summary=a.horizontal();TextView title=a.text("Усього за графіком:",15,a.WHITE,true);summary.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView total=a.text(durationMinutes(totalMinutes(list,false)),22,a.YELLOW,true);total.setGravity(android.view.Gravity.END);summary.addView(total);a.add(windows,summary,9);
         int possible=totalMinutes(list,true);if(possible>0)a.add(windows,centered("? Додатково можливі: "+durationMinutes(possible),12,a.MUTED,true),3);
     }
     static String download() throws Exception {
@@ -95,10 +97,10 @@ final class OutageSchedule {
     void showHome(LinearLayout parent){
         detach();if(!p.getBoolean("show_outage_schedule",true))return;
         shownGroup=p.getString("outage_group","");renderedDay=day(System.currentTimeMillis());
-        LinearLayout card=a.compactTile(parent,false,8,8);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",17,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));meta=a.text("⟳ —",11,a.MUTED,false);meta.setGravity(android.view.Gravity.END);header.addView(meta);card.addView(header);
-        a.add(card,centered("Сьогодні"+(valid(shownGroup)?" · Підчерга "+shownGroup:""),12,a.MUTED,true),3);
-        if(!valid(shownGroup)){a.add(card,centered("Оберіть підчергу в налаштуваннях",14,a.MUTED,false),6);return;}
-        label=centered("Завантаження графіка…",15,a.YELLOW,true);a.add(card,label,5);windows=a.vertical();windows.setVisibility(View.GONE);a.add(card,windows,2);refresh(false);
+        LinearLayout card=a.compactTile(parent,false,9,11,1.45f);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",19,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));meta=a.text("⟳ —",12,a.MUTED,false);meta.setGravity(android.view.Gravity.END);header.addView(meta);card.addView(header);
+        a.add(card,centered("Сьогодні"+(valid(shownGroup)?" · Підчерга "+shownGroup:""),13,a.MUTED,true),4);
+        if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
+        label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
     void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){renderedDay=day(now);message("Оновлення графіка…");meta.setText("⟳ —");}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
     private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;parse(p.getString("outage_cache_json",""),group,System.currentTimeMillis());return true;}catch(Exception ignored){return false;}}

@@ -24,7 +24,14 @@ public class MonitorService extends Service {
     static final String CHANNEL="monitor_status";
     static volatile boolean connected=false;
     static final AtomicBoolean checkRequested=new AtomicBoolean(false);
-    static final long CHECK_INTERVAL=5*60*1000L;
+    static final int[] BACKUP_SECONDS={30,60,120,180,300,600,900,1800,3600};
+    static final int DEFAULT_BACKUP_SECONDS=300;
+    static final String BACKUP_INTERVAL_KEY="tuya_backup_interval_seconds";
+    static int backupSeconds(Context c){
+        int value=Store.prefs(c).getInt(BACKUP_INTERVAL_KEY,DEFAULT_BACKUP_SECONDS);
+        for(int allowed:BACKUP_SECONDS)if(value==allowed)return value;
+        return DEFAULT_BACKUP_SECONDS;
+    }
     static void requestCheck(){checkRequested.set(true);}
     String shortTime(long t){return new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(t));}
     void snapshot(TuyaClient api,String id,String owner) throws Exception {
@@ -99,7 +106,8 @@ public class MonitorService extends Service {
         try{mc.subscribe(deviceTopic+(local?"/pen":"/sta"),0);}catch(MqttException ignored){}
         // Subscribe before the initial REST snapshot so subsequent changes are not missed.
         snapshot(api,id,owner);delay=3;
-        long nextCheck=SystemClock.elapsedRealtime()+CHECK_INTERVAL;
+        long lastCheck=SystemClock.elapsedRealtime();
+        boolean backupWasEnabled=Store.prefs(this).getBoolean("tuya_backup_check",false);
         long expires=SystemClock.elapsedRealtime()+Math.max(30,cfg.optLong("expireTime",7200)-60)*1000L;
         while(active(id)&&mc.isConnected()&&lost.getCount()>0&&SystemClock.elapsedRealtime()<expires){
             JSONObject m=queue.poll(2,TimeUnit.SECONDS);
@@ -121,13 +129,19 @@ public class MonitorService extends Service {
                             record(id,isOn,t,approximate);
                             status("MQTT · подія "+(isOn?"онлайн":"офлайн")+" · "+shortTime(now),true);
                         }
-                        nextCheck=SystemClock.elapsedRealtime()+CHECK_INTERVAL;
+                        lastCheck=SystemClock.elapsedRealtime();
                     }
                 }
             }
             long elapsed=SystemClock.elapsedRealtime();
-            if(checkRequested.getAndSet(false)||(Store.prefs(this).getBoolean("tuya_backup_check",false)&&elapsed>=nextCheck)){
-                snapshot(api,id,owner);nextCheck=SystemClock.elapsedRealtime()+CHECK_INTERVAL;
+            // Read current preferences on each existing MQTT loop iteration.
+            // No service restart, extra timer or background polling when disabled.
+            boolean backupEnabled=Store.prefs(this).getBoolean("tuya_backup_check",false);
+            if(backupEnabled&&!backupWasEnabled)lastCheck=elapsed;
+            backupWasEnabled=backupEnabled;
+            long interval=backupSeconds(this)*1000L;
+            if(checkRequested.getAndSet(false)||(backupEnabled&&elapsed-lastCheck>=interval)){
+                snapshot(api,id,owner);lastCheck=SystemClock.elapsedRealtime();
             }
         }
         }catch(InterruptedException e){break;}catch(Exception e){if(!stopped){String reason=e instanceof java.io.IOException||e instanceof IllegalStateException?e.getMessage():e.getClass().getSimpleName();status("Немає зв’язку · "+(reason==null?"повтор":reason.replaceAll("https?://\\S+","[адреса]")),false);}}
