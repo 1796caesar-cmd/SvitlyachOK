@@ -3,6 +3,9 @@ package ua.svitlyachok.app;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import org.eclipse.paho.client.mqttv3.*;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
 import org.json.*;
@@ -15,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MonitorService extends Service {
     private volatile boolean stopped;
+    private volatile long lastConfirmedAt;
     private Thread worker;
     private volatile MqttClient client;
     static final String CHANNEL="monitor_status";
@@ -32,6 +36,18 @@ public class MonitorService extends Service {
     static void start(Context c){c.startForegroundService(new Intent(c,MonitorService.class));}
     static void stop(Context c){c.stopService(new Intent(c,MonitorService.class));}
     @Override public IBinder onBind(Intent i){return null;}
+    // Some Android skins replace the small status icon with the app logo in the shade.
+    // Include a real large icon and a text symbol as independent fallbacks.
+    private Bitmap shadeSun(int resource,int color){
+        int size=Math.max(48,Math.round(48*getResources().getDisplayMetrics().density));
+        Drawable d=getDrawable(resource).mutate();
+        d.setTint(color);
+        Bitmap bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+        int pad=size/12;
+        d.setBounds(pad,pad,size-pad,size-pad);
+        d.draw(new Canvas(bitmap));
+        return bitmap;
+    }
     Notification note(boolean live, boolean checking){
         PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         String title=checking?"Перевіряємо статус…":"Статус світла невідомий";
@@ -42,18 +58,18 @@ public class MonitorService extends Service {
             ArrayList<Store.Event> events=Store.events(this);
             if(!events.isEmpty()){
                 Store.Event last=events.get(events.size()-1);
-                title=last.online?"Світло є":"Світла немає";
+                title=last.online?"☀ Світло є":"☀̸ Світла немає";
                 icon=last.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off;
                 accent=last.online?0xffffd324:0xff9db3cc;
-                body="Станом на "+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date());
+                body="Станом на "+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date(lastConfirmedAt>0?lastConfirmedAt:System.currentTimeMillis()));
             }
         }
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(icon).setColor(accent)
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(icon).setLargeIcon(shadeSun(icon,accent)).setColor(accent)
                 .setContentTitle(title).setContentText(body).setContentIntent(pi)
                 .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
     }
-    void status(String s,boolean live){if(stopped)return;connected=live;Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(live,false));}
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,note(false,true));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
+    void status(String s,boolean live){if(stopped)return;if(live)lastConfirmedAt=System.currentTimeMillis();connected=live;Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(live,false));}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(connected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
     static String outageDuration(long ms){
         long minutes=Math.max(0L,ms)/60000L;

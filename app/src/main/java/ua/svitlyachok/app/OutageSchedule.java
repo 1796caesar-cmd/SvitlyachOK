@@ -18,13 +18,15 @@ final class OutageSchedule {
     static final long MAX_AGE=30*60*1000L;
     private final MainActivity a;
     private final SharedPreferences p;
-    private TextView label, meta;
+    private TextView label, meta, settingsStatus;
+    private LinearLayout windows;
     private String shownGroup="";
     private String inFlight="";
     private String error="";
     private long lastAttempt=0;
     private boolean closed;
-    private OutageAddressPicker picker;
+    private long nextTick=0;
+    private String renderedDay="";
     OutageSchedule(MainActivity activity){a=activity;p=Store.prefs(a);}
     static boolean valid(String group){return Arrays.asList(GROUPS).contains(group);}
     static String day(long millis){SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT);f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));return f.format(new Date(millis));}
@@ -32,7 +34,7 @@ final class OutageSchedule {
     static int minutes(String value){String[] parts=value.split(":",-1);if(parts.length!=2)throw new IllegalArgumentException("Невірний час");int h=Integer.parseInt(parts[0]),m=Integer.parseInt(parts[1]);if(h<0||h>24||m<0||m>59||(h==24&&m!=0))throw new IllegalArgumentException("Невірний час");return h*60+m;}
     static String clock(int value){return String.format(Locale.ROOT,"%02d:%02d",value/60,value%60);}
     static final class Window {int from,to;boolean tentative;Window(int f,int t,boolean q){from=f;to=t;tentative=q;}}
-    static String parse(String raw,String group,long now) throws Exception {
+    static ArrayList<Window> parse(String raw,String group,long now) throws Exception {
         if(!valid(group))throw new IOException("Невідома підчерга");
         JSONObject root=new JSONObject(raw);
         if(!"Zhytomyr".equals(root.optString("regionId")))throw new IOException("Неправильний регіон");
@@ -49,61 +51,82 @@ final class OutageSchedule {
             Window last=merged.isEmpty()?null:merged.get(merged.size()-1);
             if(last!=null&&last.to==from&&last.tentative==tentative)last.to=to;else merged.add(new Window(from,to,tentative));
         }
-        StringBuilder out=new StringBuilder();
-        for(Window w:merged){if(out.length()>0)out.append('\n');out.append(clock(w.from)).append(" – ").append(clock(w.to));if(w.tentative)out.append(" (можливо)");}
-        if(out.length()==0)out.append("За опублікованим графіком відключень немає");
-        return out.toString();
+        return merged;
+    }
+    static String durationMinutes(int minutes){
+        int hours=minutes/60, rest=minutes%60;
+        if(hours==0)return rest+" хв";
+        return hours+" год"+(rest==0?"":" "+rest+" хв");
+    }
+    static int totalMinutes(List<Window> list,boolean tentative){
+        int total=0;
+        for(Window w:list)if(w.tentative==tentative)total+=w.to-w.from;
+        return total;
+    }
+    private TextView centered(String text,int size,int color,boolean bold){
+        TextView v=a.text(text,size,color,bold);a.center(v);return v;
+    }
+    private void message(String text){
+        if(windows!=null){windows.removeAllViews();windows.setVisibility(View.GONE);}
+        if(label!=null){label.setVisibility(View.VISIBLE);label.setText(text);}
+    }
+    private void display(List<Window> list){
+        label.setVisibility(View.GONE);windows.removeAllViews();windows.setVisibility(View.VISIBLE);
+        if(list.isEmpty())a.add(windows,centered("Відключень не заплановано",16,a.WHITE,true),3);
+        boolean dense=list.size()>7;
+        LinearLayout pair=null;
+        for(int i=0;i<list.size();i++){
+            Window w=list.get(i);
+            LinearLayout row=a.horizontal();a.raised(row,false,false);row.setElevation(a.dp(3));row.setPadding(a.dp(dense?4:8),a.dp(dense?2:4),a.dp(dense?4:8),a.dp(dense?2:4));
+            TextView time=centered(clock(w.from)+" – "+clock(w.to),dense?14:20,w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,dense?14:20,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:29),1));
+            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:13,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
+            if(dense){if(i%2==0){pair=a.horizontal();a.add(windows,pair,3);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
+            else a.add(windows,row,4);
+        }
+        LinearLayout summary=a.horizontal();TextView title=a.text("Усього за графіком:",13,a.WHITE,true);summary.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView total=a.text(durationMinutes(totalMinutes(list,false)),18,a.YELLOW,true);total.setGravity(android.view.Gravity.END);summary.addView(total);a.add(windows,summary,6);
+        int possible=totalMinutes(list,true);if(possible>0)a.add(windows,centered("? Додатково можливі: "+durationMinutes(possible),12,a.MUTED,true),3);
     }
     static String download() throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(DATA).openConnection();c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","SvitlyachOK");c.setRequestProperty("Cache-Control","no-cache");
         try{if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>2_000_000)throw new IOException("Завеликий файл графіка");out.write(b,0,n);}return out.toString("UTF-8");}}finally{c.disconnect();}
     }
-    void close(){closed=true;label=null;meta=null;if(picker!=null)picker.close();}
-    void detach(){label=null;meta=null;}
+    void close(){closed=true;detach();}
+    void detach(){label=null;meta=null;windows=null;settingsStatus=null;}
     void showHome(LinearLayout parent){
         detach();if(!p.getBoolean("show_outage_schedule",true))return;
-        shownGroup=p.getString("outage_group","");
-        LinearLayout card=a.tile(parent,false);card.addView(a.text("⚡  Графік відключень на сьогодні",19,a.WHITE,true));
-        if(!valid(shownGroup)){a.add(card,a.text("Оберіть підчергу або адресу в налаштуваннях.",14,a.MUTED,false),8);a.add(card,a.button("Вибрати графік",true,this::showSettings),12);return;}
-        String address=p.getString("outage_address","");
-        a.add(card,a.text((address.isEmpty()?"":address+" · ")+"Підчерга "+shownGroup,14,a.MUTED,false),7);
-        label=a.text("Завантаження графіка…",18,a.YELLOW,true);a.add(card,label,12);
-        meta=a.text("",12,a.MUTED,false);a.add(card,meta,7);
-        a.add(card,a.button("⟳  Оновити",false,()->refresh(true)),12);
-        refresh(false);
+        shownGroup=p.getString("outage_group","");renderedDay=day(System.currentTimeMillis());
+        LinearLayout card=a.compactTile(parent,false,8,8);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",17,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));meta=a.text("⟳ —",11,a.MUTED,false);meta.setGravity(android.view.Gravity.END);header.addView(meta);card.addView(header);
+        a.add(card,centered("Сьогодні"+(valid(shownGroup)?" · Підчерга "+shownGroup:""),12,a.MUTED,true),3);
+        if(!valid(shownGroup)){a.add(card,centered("Оберіть підчергу в налаштуваннях",14,a.MUTED,false),6);return;}
+        label=centered("Завантаження графіка…",15,a.YELLOW,true);a.add(card,label,5);windows=a.vertical();windows.setVisibility(View.GONE);a.add(card,windows,2);refresh(false);
     }
+    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){renderedDay=day(now);message("Оновлення графіка…");meta.setText("⟳ —");}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
+    private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;parse(p.getString("outage_cache_json",""),group,System.currentTimeMillis());return true;}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;label.setText(parse(raw,shownGroup,System.currentTimeMillis()));long time=p.getLong("outage_cache_fetched",0L);meta.setText("Оновлено о "+localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" · збережений графік":""));return true;}catch(Exception ignored){return false;}
+        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parse(raw,shownGroup,System.currentTimeMillis()));long time=p.getLong("outage_cache_fetched",0L);meta.setText("⟳ "+localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""));meta.setContentDescription("Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
     }
+    private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";settingsStatus.setText(status+(error.isEmpty()?"":"\n"+error));}
     private void refresh(boolean force){
-        if(closed||label==null||!valid(shownGroup))return;boolean cached=renderCache();long now=System.currentTimeMillis();String group=shownGroup;
-        if(!force&&cached&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE)return;
-        if(!inFlight.isEmpty()){if(!cached)label.setText("Оновлення графіка…");return;}
-        if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(!cached)label.setText("Графік недоступний");meta.setText(error);return;}
-        inFlight=group;lastAttempt=now;error="";if(!cached)label.setText("Оновлення графіка…");else meta.setText("Оновлення графіка…");
-        new Thread(()->{
-            String raw=null,fail=null;try{raw=download();parse(raw,group,System.currentTimeMillis());}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
-            final String data=raw,problem=fail;
-            a.runOnUiThread(()->{inFlight="";if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null)refresh(false);return;}
+        String group=p.getString("outage_group","");if(closed||!valid(group)){if(force)Toast.makeText(a,"Спочатку оберіть підчергу",Toast.LENGTH_SHORT).show();return;}
+        boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached)meta.setText("⟳ —");}
+        long now=System.currentTimeMillis();if(!force&&cached&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){settingsInfo();return;}
+        if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();return;}
+        if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
+        inFlight=group;lastAttempt=now;error="";if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();
+        new Thread(()->{String raw=null,fail=null;try{raw=download();parse(raw,group,System.currentTimeMillis());}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
+            final String data=raw,problem=fail;a.runOnUiThread(()->{inFlight="";if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null||settingsStatus!=null)refresh(true);return;}
                 if(problem==null){p.edit().putString("outage_cache_json",data).putString("outage_cache_group",group).putLong("outage_cache_fetched",System.currentTimeMillis()).apply();error="";}else error="Не вдалося оновити: "+problem;
-                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)label.setText("Графік недоступний");if(problem!=null)meta.setText((ok?meta.getText()+"\n":"")+error);}
-            });
-        },"outage-schedule").start();
+                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message("Графік недоступний");else if(problem!=null)meta.setContentDescription(error);}
+                settingsInfo();if(force&&settingsStatus!=null)Toast.makeText(a,problem==null?"Графік оновлено":"Не вдалося оновити графік",Toast.LENGTH_SHORT).show();
+            });},"outage-schedule").start();
     }
-    void showSettings(){
-        LinearLayout form=a.vertical();form.setPadding(a.dp(16),a.dp(8),a.dp(16),a.dp(16));form.setBackgroundColor(a.BG);
-        Switch enabled=new Switch(a);enabled.setText("Показувати на головній");enabled.setTextColor(a.WHITE);enabled.setChecked(p.getBoolean("show_outage_schedule",true));a.add(form,enabled,6);
-        RadioGroup modes=new RadioGroup(a);modes.setOrientation(RadioGroup.VERTICAL);RadioButton queue=new RadioButton(a),address=new RadioButton(a);queue.setId(View.generateViewId());address.setId(View.generateViewId());queue.setText("За чергою");address.setText("За адресою");for(RadioButton radio:new RadioButton[]{queue,address}){radio.setTextColor(a.WHITE);radio.setButtonTintList(ColorStateList.valueOf(a.YELLOW));modes.addView(radio);}a.add(form,modes,10);
-        LinearLayout qBox=a.vertical(),addrBox=a.vertical();String[] selected={p.getString("outage_queue_choice",p.getString("outage_group","")),p.getString("outage_selected_address",""),p.getString("outage_selected_group","")};
-        TextView q=a.button(valid(selected[0])?"Підчерга "+selected[0]+"  ▾":"Оберіть підчергу  ▾",false,()->{});a.press(q,()->new AlertDialog.Builder(a).setTitle("Оберіть підчергу").setItems(GROUPS,(d,i)->{selected[0]=GROUPS[i];q.setText("Підчерга "+selected[0]+"  ▾");}).show());a.add(qBox,q,4);
-        TextView addr=a.text(addressLabel(selected),15,a.WHITE,true);a.add(addrBox,addr,4);a.add(addrBox,a.button("Вибрати адресу зі списку",true,()->{if(picker!=null)picker.close();picker=new OutageAddressPicker(a,(location,group)->{selected[1]=location;selected[2]=group;addr.setText(addressLabel(selected));});picker.show();}),10);
-        a.add(addrBox,a.text("РЕМ → населений пункт → вулиця → будинок. Підчерга визначається за даними Житомиробленерго.",12,a.MUTED,false),7);
-        a.add(form,qBox,8);a.add(form,addrBox,8);
-        modes.setOnCheckedChangeListener((g,id)->{qBox.setVisibility(id==queue.getId()?View.VISIBLE:View.GONE);addrBox.setVisibility(id==address.getId()?View.VISIBLE:View.GONE);});modes.check("address".equals(p.getString("outage_mode","queue"))?address.getId():queue.getId());
-        ScrollView scroll=new ScrollView(a);scroll.addView(form);AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Графік відключень").setView(scroll).setNegativeButton("Скасувати",null).create();
-        a.add(form,a.button("Зберегти",true,()->{boolean byAddress=address.isChecked();String group=byAddress?selected[2]:selected[0];if(enabled.isChecked()&&(!valid(group)||(byAddress&&selected[1].isEmpty()))){Toast.makeText(a,"Спочатку оберіть "+(byAddress?"адресу":"підчергу"),Toast.LENGTH_SHORT).show();return;}String old=p.getString("outage_group","");SharedPreferences.Editor edit=p.edit().putBoolean("show_outage_schedule",enabled.isChecked()).putString("outage_mode",byAddress?"address":"queue").putString("outage_group",group).putString("outage_address",byAddress?selected[1]:"").putString("outage_queue_choice",selected[0]).putString("outage_selected_address",selected[1]).putString("outage_selected_group",selected[2]);if(!old.equals(group)){edit.remove("outage_cache_json").remove("outage_cache_group").remove("outage_cache_fetched");error="";lastAttempt=0;}edit.apply();dialog.dismiss();a.render();}),16);
-        dialog.show();
+    void showSettings(LinearLayout form){
+        // Preserve the effective queue from old address mode, not an obsolete manual choice.
+        if(!"queue".equals(p.getString("outage_mode","queue"))){String current=p.getString("outage_group","");p.edit().putString("outage_mode","queue").putString("outage_queue_choice",current).remove("outage_address").remove("outage_selected_address").remove("outage_selected_group").apply();}
+        Switch enabled=new Switch(a);enabled.setText("Показувати на головній");enabled.setTextColor(a.WHITE);enabled.setTextSize(16);enabled.setChecked(p.getBoolean("show_outage_schedule",true));enabled.setOnCheckedChangeListener((v,on)->p.edit().putBoolean("show_outage_schedule",on).apply());a.add(form,enabled,8);
+        String current=p.getString("outage_group","");TextView q=a.button(valid(current)?"Підчерга "+current+"  ▾":"Оберіть підчергу  ▾",false,()->{});a.press(q,()->new AlertDialog.Builder(a).setTitle("Оберіть підчергу").setItems(GROUPS,(d,i)->{String group=GROUPS[i],old=p.getString("outage_group","");SharedPreferences.Editor edit=p.edit().putString("outage_mode","queue").putString("outage_group",group).putString("outage_queue_choice",group).remove("outage_address").remove("outage_selected_address").remove("outage_selected_group");if(!old.equals(group)){edit.remove("outage_cache_json").remove("outage_cache_group").remove("outage_cache_fetched");error="";lastAttempt=0;}edit.apply();q.setText("Підчерга "+group+"  ▾");settingsInfo();if(!old.equals(group))refresh(true);}).show());a.add(form,q,8);
+        a.add(form,a.button("⟳  Оновити графік",true,()->refresh(true)),10);
+        settingsStatus=centered("",12,a.MUTED,false);a.add(form,settingsStatus,6);settingsInfo();
     }
-    private String addressLabel(String[] selected){return valid(selected[2])&&!selected[1].isEmpty()?selected[1]+" · підчерга "+selected[2]:"Адресу ще не вибрано";}
 }
