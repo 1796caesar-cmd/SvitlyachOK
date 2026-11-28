@@ -48,12 +48,56 @@ final class StationPanel {
     private void loginDialog(){if(loggingIn)return;LinearLayout form=a.vertical();form.setPadding(a.dp(20),a.dp(6),a.dp(20),a.dp(8));EditText email=field("Електронна пошта",false),password=field("Пароль Wonderfree",true);form.addView(email);form.addView(password);AlertDialog d=new AlertDialog.Builder(a).setTitle("Підключити Oukitel").setView(form).setPositiveButton("Увійти",null).setNegativeButton("Скасувати",null).create();d.setOnShowListener(x->d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{String user=email.getText().toString().trim(),pass=password.getText().toString();if(user.isEmpty()||pass.isEmpty()){toast("Введіть пошту та пароль");return;}password.setText("");d.dismiss();loggingIn=true;ProgressDialog progress=new ProgressDialog(a);progress.setMessage("Підключення до Wonderfree…");progress.setCancelable(false);progress.show();new Thread(()->{try{List<StationClient.Device> devices=StationClient.login(user,pass);h.post(()->{loggingIn=false;if(closed||a.isFinishing())return;progress.dismiss();if(devices.size()==1)choose(devices.get(0));else{String[] labels=new String[devices.size()];for(int i=0;i<labels.length;i++)labels[i]=devices.get(i).name;new AlertDialog.Builder(a).setTitle("Виберіть станцію").setItems(labels,(di,i)->choose(devices.get(i))).setNegativeButton("Скасувати",null).show();}});}catch(Exception e){h.post(()->{loggingIn=false;if(closed||a.isFinishing())return;progress.dismiss();new AlertDialog.Builder(a).setTitle("Не вдалося підключити Oukitel").setMessage(e instanceof java.io.IOException?e.getMessage():"Перевірте обліковий запис та інтернет.").setPositiveButton("Добре",null).show();});}},"oukitel-login").start();}));d.show();}
     private void choose(StationClient.Device device){try{StationClient.save(a,device);StationService.sync(a);a.page=a.stationOnly()?0:4;a.backgroundPage=false;a.render();if(StationClient.seconds(a,false)==0)manual();}catch(Exception e){toast("Не вдалося зберегти сесію");}}
     private void manual(){if(!StationClient.refresh(a,()->visible&&!closed)){toast("Оновлення вже триває або станцію не підключено");return;}if(updated!=null)updated.setText("Отримання показників…");}
-    void show(LinearLayout parent){boolean compact=a.page==0&&a.outageEnabled();LinearLayout main=a.compactTile(parent,false,5,compact?4:10,1.2f);main.setGravity(Gravity.CENTER);TextView name=a.text(StationClient.prefs(a).getString("name","Oukitel"),compact?17:22,a.WHITE,true);a.center(name);main.addView(name);ring=new Ring();main.addView(ring,new LinearLayout.LayoutParams(a.dp(compact?108:155),a.dp(compact?108:155)));battery=a.text("—%",compact?19:25,a.YELLOW,true);a.center(battery);battery.setVisibility(View.GONE);main.addView(battery);
+    void show(LinearLayout parent){boolean compact=a.page==0&&a.outageEnabled();LinearLayout main=a.compactTile(parent,false,5,compact?4:10,1.2f);main.setGravity(Gravity.CENTER);ring=new Ring(compact);main.addView(ring,new LinearLayout.LayoutParams(-1,-2,1f));
         LinearLayout row=a.horizontal();input=metric(row,"Вхідна потужність",compact);output=metric(row,"Вихідна потужність",compact);a.addWeighted(parent,row,7,.5f);
         LinearLayout row2=a.horizontal();temp=metric(row2,"Температура",compact);remaining=metric(row2,"Залишок часу",compact);a.addWeighted(parent,row2,7,.5f);
         updated=a.text("Показники ще не отримано",12,a.MUTED,false);a.center(updated);a.add(parent,updated,5);refresh=a.button("⟳  Оновити показники",true,this::manual);if(compact){refresh.setMinHeight(a.dp(36));refresh.setPadding(a.dp(4),a.dp(5),a.dp(4),a.dp(5));}a.add(parent,refresh,5);paint();}
     private TextView metric(LinearLayout row,String label,boolean compact){LinearLayout l=a.vertical();l.setGravity(Gravity.CENTER);l.setPadding(a.dp(4),a.dp(compact?5:10),a.dp(4),a.dp(compact?5:10));a.raised(l,false,false);TextView name=a.text(label,compact?11:13,a.MUTED,true);a.center(name);l.addView(name);TextView v=a.text("—",compact?19:24,a.YELLOW,true);a.center(v);a.add(l,v,3);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(a.dp(3),0,a.dp(3),0);row.addView(l,lp);return v;}
     private String value(JSONObject j,String k,String unit){return j.has(k)?String.format(Locale.ROOT,"%.0f %s",j.optDouble(k),unit):"—";}
     private void paint(){if(ring==null||updated==null)return;JSONObject j=StationClient.cached(a);ring.level=j.optInt("battery",-1);ring.invalidate();input.setText(value(j,"input","Вт"));output.setText(value(j,"output","Вт"));temp.setText(value(j,"temperature","°C"));remaining.setText(j.has("remaining")?MainActivity.shortDuration(j.optLong("remaining")*60000):"—");String error=StationClient.prefs(a).getString(StationClient.ERROR,"");String time=j.has("time")?new SimpleDateFormat("dd.MM HH:mm",Locale.ROOT).format(new Date(j.optLong("time"))):"—";updated.setText(error.isEmpty()?"Отримано з хмари: "+time:"Не оновлено · останні дані: "+time+"\n"+error);}
-    private final class Ring extends View {int level=-1;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);Ring(){super(a);setContentDescription("Заряд батареї станції");}protected void onDraw(Canvas c){super.onDraw(c);float x=getWidth()/2f,y=getHeight()/2f,r=Math.min(x,y)-a.dp(10);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(a.dp(10));p.setStrokeCap(Paint.Cap.ROUND);p.setColor(a.DARK);c.drawCircle(x,y,r,p);if(level>=0){p.setColor(level<=15?0xffee5249:level<=30?0xffffb44c:0xff32d875);c.drawArc(x-r,y-r,x+r,y+r,-90,level*3.6f,false,p);}p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(r*.65f);p.setColor(a.WHITE);c.drawText(level<0?"—%":level+"%",x,y+r*.12f,p);p.setTypeface(Typeface.DEFAULT);p.setTextSize(r*.23f);p.setColor(a.MUTED);c.drawText("Заряд батареї",x,y+r*.46f,p);}}
+    /** Raised gauge: the canvas fills the tile and the circle uses the available square. */
+    private final class Ring extends View {
+        int level=-1;
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        final boolean compact;
+        Ring(boolean compact){super(a);this.compact=compact;setLayerType(View.LAYER_TYPE_SOFTWARE,null);setContentDescription("Заряд батареї станції");}
+        @Override protected void onMeasure(int ws,int hs){
+            int width=MeasureSpec.getSize(ws);
+            int desired=Math.min(width,a.dp(compact?140:220));
+            setMeasuredDimension(resolveSize(width,ws),resolveSize(desired,hs));
+        }
+        private int mix(int first,int second,float t){return Color.rgb(Math.round(Color.red(first)*(1-t)+Color.red(second)*t),Math.round(Color.green(first)*(1-t)+Color.green(second)*t),Math.round(Color.blue(first)*(1-t)+Color.blue(second)*t));}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);
+            float x=getWidth()/2f,y=getHeight()/2f,half=Math.min(x,y);
+            if(half<a.dp(12))return;
+            // Leave room for the shadow, even on a compact station-only dashboard.
+            float stroke=half*.23f,margin=Math.max(a.dp(5),half*.065f),r=half-stroke/2f-margin;
+            if(r<=0)return;
+            float inner=r-stroke/2f,outer=r+stroke/2f;
+            RectF arc=new RectF(x-r,y-r,x+r,y+r);
+            p.reset();p.setAntiAlias(true);p.setStyle(Paint.Style.FILL);
+            p.setShader(new RadialGradient(x,y,Math.max(1f,inner),new int[]{0xff17466a,0xff102e4c,0xff071e37},new float[]{0f,.7f,1f},Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,inner,p);p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeWidth(stroke);
+            p.setColor(0xff07192c);p.setShadowLayer(margin*.65f,0,margin*.4f,0xcc000000);c.drawCircle(x,y,r,p);p.clearShadowLayer();
+            // Bevel across the thickness of the dark track, not along the angle.
+            p.setShader(new RadialGradient(x,y,outer,new int[]{0xff07182b,0xff07182b,0xff345976,0xff102e48,0xff06182c},new float[]{0f,inner/outer,(inner+stroke*.23f)/outer,(inner+stroke*.72f)/outer,1f},Shader.TileMode.CLAMP));
+            c.drawCircle(x,y,r,p);p.setShader(null);
+            if(level>0){
+                int color=level<=15?0xffee5249:level<=30?0xffffb44c:0xff32d875;
+                int dark=mix(color,0xff000000,.55f),light=mix(color,0xffffffff,.52f);
+                float sweep=Math.min(100,level)*3.6f;
+                p.setColor(color);p.setShadowLayer(margin*.48f,0,0,(color&0x00ffffff)|0x80000000);
+                if(level>=100)c.drawCircle(x,y,r,p);else c.drawArc(arc,-90,sweep,false,p);
+                p.clearShadowLayer();
+                p.setShader(new RadialGradient(x,y,outer,new int[]{dark,dark,light,color,dark},new float[]{0f,inner/outer,(inner+stroke*.23f)/outer,(inner+stroke*.62f)/outer,1f},Shader.TileMode.CLAMP));
+                if(level>=100)c.drawCircle(x,y,r,p);else c.drawArc(arc,-90,sweep,false,p);
+                p.setShader(null);
+            }
+            p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(inner*.82f);p.setColor(a.WHITE);
+            p.setShadowLayer(a.dp(2),0,a.dp(1),0x99000000);c.drawText(level<0?"—%":level+"%",x,y+inner*.15f,p);p.clearShadowLayer();
+            p.setTypeface(Typeface.DEFAULT);p.setTextSize(inner*.28f);p.setColor(a.MUTED);c.drawText("Заряд батареї",x,y+inner*.52f,p);
+        }
+    }
 }

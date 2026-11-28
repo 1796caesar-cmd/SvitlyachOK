@@ -1,6 +1,10 @@
 package ua.svitlyachok.app;
 
 import android.app.AlertDialog;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.view.animation.LinearInterpolator;
+import android.view.Gravity;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.view.View;
@@ -18,7 +22,9 @@ final class OutageSchedule {
     static final long MAX_AGE=30*60*1000L;
     private final MainActivity a;
     private final SharedPreferences p;
-    private TextView label, meta, settingsStatus;
+    private TextView label, meta, settingsStatus, refreshIcon;
+    private View refreshTarget;
+    private ObjectAnimator refreshAnimation;
     private LinearLayout windows;
     private String shownGroup="";
     private String inFlight="";
@@ -93,34 +99,47 @@ final class OutageSchedule {
         try{if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>2_000_000)throw new IOException("Завеликий файл графіка");out.write(b,0,n);}return out.toString("UTF-8");}}finally{c.disconnect();}
     }
     void close(){closed=true;detach();}
-    void detach(){label=null;meta=null;windows=null;settingsStatus=null;}
+    void detach(){stopRefreshAnimation();label=null;meta=null;windows=null;settingsStatus=null;refreshIcon=null;refreshTarget=null;}
+    private void stopRefreshAnimation(){if(refreshAnimation!=null){refreshAnimation.cancel();refreshAnimation=null;}if(refreshIcon!=null)refreshIcon.setRotation(0);}
+    private void updateRefreshAnimation(){
+        if(refreshIcon==null)return;
+        if(inFlight.isEmpty()){stopRefreshAnimation();return;}
+        if(refreshAnimation!=null)return;
+        refreshAnimation=ObjectAnimator.ofFloat(refreshIcon,View.ROTATION,0f,360f);
+        refreshAnimation.setDuration(900);refreshAnimation.setInterpolator(new LinearInterpolator());refreshAnimation.setRepeatCount(ValueAnimator.INFINITE);refreshAnimation.start();
+    }
+    private void showRefreshTime(String time,String description){if(meta==null)return;meta.setText(time);if(refreshTarget!=null)refreshTarget.setContentDescription("Оновити графік. "+description);}
+
     void showHome(LinearLayout parent){
         detach();if(!p.getBoolean("show_outage_schedule",true))return;
         shownGroup=p.getString("outage_group","");renderedDay=day(System.currentTimeMillis());
-        LinearLayout card=a.compactTile(parent,false,9,11,1.45f);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",19,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));meta=a.text("⟳ —",12,a.MUTED,false);meta.setGravity(android.view.Gravity.END);header.addView(meta);card.addView(header);
+        LinearLayout card=a.compactTile(parent,false,9,11,1.45f);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",19,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));LinearLayout refreshButton=a.horizontal();refreshButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.setMinimumHeight(a.dp(44));refreshButton.setPadding(a.dp(5),0,a.dp(3),0);
+        refreshIcon=a.text("⟳",27,a.YELLOW,true);a.center(refreshIcon);refreshButton.addView(refreshIcon,new LinearLayout.LayoutParams(a.dp(34),a.dp(36)));
+        meta=a.text("—",13,a.MUTED,false);meta.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.addView(meta);header.addView(refreshButton);refreshTarget=refreshButton;
+        a.press(refreshButton,()->refresh(true));showRefreshTime("—","Графік ще не завантажено");updateRefreshAnimation();card.addView(header);
         a.add(card,centered("Сьогодні"+(valid(shownGroup)?" · Підчерга "+shownGroup:""),13,a.MUTED,true),4);
         if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
-    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){renderedDay=day(now);message("Оновлення графіка…");meta.setText("⟳ —");}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
+    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){renderedDay=day(now);message("Оновлення графіка…");showRefreshTime("—","Графік ще не завантажено");}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
     private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;parse(p.getString("outage_cache_json",""),group,System.currentTimeMillis());return true;}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parse(raw,shownGroup,System.currentTimeMillis()));long time=p.getLong("outage_cache_fetched",0L);meta.setText("⟳ "+localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""));meta.setContentDescription("Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
+        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parse(raw,shownGroup,System.currentTimeMillis()));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
     }
     private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";settingsStatus.setText(status+(error.isEmpty()?"":"\n"+error));}
     private void refresh(boolean force){
         String group=p.getString("outage_group","");if(closed||!valid(group)){if(force)Toast.makeText(a,"Спочатку оберіть підчергу",Toast.LENGTH_SHORT).show();return;}
-        boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached)meta.setText("⟳ —");}
+        boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached)showRefreshTime("—","Графік ще не завантажено");}
         long now=System.currentTimeMillis();if(!force&&cached&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){settingsInfo();return;}
-        if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();return;}
+        if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");updateRefreshAnimation();settingsInfo();return;}
         if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
-        inFlight=group;lastAttempt=now;error="";if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();
+        inFlight=group;updateRefreshAnimation();lastAttempt=now;error="";if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();
         new Thread(()->{String raw=null,fail=null;try{raw=download();parse(raw,group,System.currentTimeMillis());}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
-            final String data=raw,problem=fail;a.runOnUiThread(()->{inFlight="";if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null||settingsStatus!=null)refresh(true);return;}
+            final String data=raw,problem=fail;a.runOnUiThread(()->{inFlight="";stopRefreshAnimation();if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null||settingsStatus!=null)refresh(true);return;}
                 if(problem==null){p.edit().putString("outage_cache_json",data).putString("outage_cache_group",group).putLong("outage_cache_fetched",System.currentTimeMillis()).apply();error="";}else error="Не вдалося оновити: "+problem;
-                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message("Графік недоступний");else if(problem!=null)meta.setContentDescription(error);}
-                settingsInfo();if(force&&settingsStatus!=null)Toast.makeText(a,problem==null?"Графік оновлено":"Не вдалося оновити графік",Toast.LENGTH_SHORT).show();
+                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message("Графік недоступний");else if(problem!=null)showRefreshTime(localTime(p.getLong("outage_cache_fetched",0L))+" ⚠",error);}
+                settingsInfo();if(force&&(settingsStatus!=null||refreshTarget!=null))Toast.makeText(a,problem==null?"Графік оновлено":"Не вдалося оновити графік",Toast.LENGTH_SHORT).show();
             });},"outage-schedule").start();
     }
     void showSettings(LinearLayout form){
