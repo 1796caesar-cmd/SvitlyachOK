@@ -1,0 +1,47 @@
+package ua.svitlyachok.app;
+
+import android.app.*;
+import android.content.*;
+import android.os.*;
+import org.eclipse.paho.client.mqttv3.*;
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.json.*;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MonitorService extends Service {
+    private volatile boolean stopped;
+    private Thread worker;
+    private volatile MqttClient client;
+    static final String CHANNEL="monitor_status";
+    static volatile boolean connected=false;
+    static void start(Context c){c.startForegroundService(new Intent(c,MonitorService.class));}
+    static void stop(Context c){c.stopService(new Intent(c,MonitorService.class));}
+    @Override public IBinder onBind(Intent i){return null;}
+    Notification note(String s){PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentTitle("СвітлячОК · Моніторинг").setContentText(s).setContentIntent(pi).setOngoing(true).setOnlyAlertOnce(true).build();}
+    void status(String s,boolean live){if(stopped)return;connected=live;Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(s));}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,note("Підключення до Tuya…"));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
+    boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
+    void record(String id,boolean online,long t,boolean snapshot){if(!active(id))return;ArrayList<Store.Event> a=Store.events(this);Store.Event last=a.isEmpty()?null:a.get(a.size()-1);if(last!=null&&(last.online==online||t<last.time))return;Store.add(this,t,online,snapshot);if(last==null)return;String time=new SimpleDateFormat("dd.MM HH:mm",new Locale("uk","UA")).format(new Date(t));String body=(snapshot?"Статус виявлено: ":"Час події Tuya: ")+time+(snapshot?". Точний час зміни невідомий.":"");if(online&&!snapshot&&!last.snapshot)body+=". Без зв’язку: "+MainActivity.duration(t-last.time);PushService.notice(this,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);}
+    void loop(){int delay=3;while(!stopped){String id=Store.prefs(this).getString("device_id","");if(!active(id))break;MqttClient mc=null;try{status("Підключення до Tuya…",false);TuyaClient api=new TuyaClient(this);JSONObject cfg=api.mqtt();URI uri=URI.create(cfg.getString("url"));if(!"ssl".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getPort()<1)throw new IllegalStateException("Tuya не надала захищений MQTT");
+        BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>(256);CountDownLatch lost=new CountDownLatch(1);
+        mc=new MqttClient("ssl://"+uri.getHost()+":"+uri.getPort(),cfg.getString("clientId"),new MemoryPersistence());client=mc;
+        mc.setCallback(new MqttCallback(){public void connectionLost(Throwable t){lost.countDown();}public void deliveryComplete(IMqttDeliveryToken t){}public void messageArrived(String topic,MqttMessage message){try{JSONObject m=new JSONObject(new String(message.getPayload(),StandardCharsets.UTF_8));if(m.optInt("protocol")==20&&!queue.offer(m))lost.countDown();}catch(Exception ignored){}}});
+        MqttConnectOptions opt=new MqttConnectOptions();opt.setCleanSession(true);opt.setAutomaticReconnect(false);opt.setConnectionTimeout(20);opt.setKeepAliveInterval(60);opt.setUserName(cfg.getString("username"));opt.setPassword(cfg.getString("password").toCharArray());opt.setHttpsHostnameVerificationEnabled(true);mc.connect(opt);
+        JSONObject topics=cfg.getJSONObject("topic");String owner=Store.prefs(this).getString("tuya_owner","");String ownerTopic=topics.getJSONObject("ownerId").getString("sub").replace("{ownerId}",owner);mc.subscribe(ownerTopic,0);
+        // Device reports may use either suffix; owner topic carries online/offline business events.
+        String deviceTopic=topics.getJSONObject("devId").getString("sub").replace("{devId}",id);
+        boolean local=false;try{JSONObject strategy=(JSONObject)api.get("/v1.0/m/life/devices/"+TuyaClient.enc(id)+"/status",null);JSONArray rel=strategy.optJSONArray("dpStatusRelationDTOS");if(rel!=null){local=true;for(int j=0;j<rel.length();j++)if(!rel.getJSONObject(j).optBoolean("supportLocal")){local=false;break;}}}catch(Exception ignored){}
+        try{mc.subscribe(deviceTopic+(local?"/pen":"/sta"),0);}catch(MqttException ignored){}
+        long snapshotStart=System.currentTimeMillis();boolean on=api.online(id);if(!active(id))break;record(id,on,snapshotStart,true);status("Підключено · очікування подій",true);delay=3;
+        long expires=SystemClock.elapsedRealtime()+Math.max(30,cfg.optLong("expireTime",7200)-60)*1000L;
+        while(active(id)&&mc.isConnected()&&lost.getCount()>0&&SystemClock.elapsedRealtime()<expires){JSONObject m=queue.poll(2,TimeUnit.SECONDS);if(m==null)continue;JSONObject data=m.optJSONObject("data");if(data==null)continue;JSONObject biz=data.optJSONObject("bizData");if(biz==null||!id.equals(biz.optString("devId")))continue;String code=data.optString("bizCode");if(!code.equals("online")&&!code.equals("offline"))continue;long t=m.optLong("t",data.optLong("t",0));if(t>0&&t<100000000000L)t*=1000L;boolean approximate=t<=0||t>System.currentTimeMillis()+60000;if(approximate)t=System.currentTimeMillis();if(t<snapshotStart)continue;record(id,code.equals("online"),t,approximate);}
+        }catch(InterruptedException e){break;}catch(Exception e){if(!stopped){String reason=e instanceof java.io.IOException||e instanceof IllegalStateException?e.getMessage():e.getClass().getSimpleName();status("Немає зв’язку · "+(reason==null?"повтор":reason.replaceAll("https?://\\S+","[адреса]")),false);}}
+        finally{connected=false;client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
+        if(!stopped){if(connected||Store.prefs(this).getString("monitor_status","").startsWith("Підключено"))status("Повторне підключення до Tuya…",false);try{Thread.sleep(delay*1000L);}catch(InterruptedException e){break;}delay=Math.min(60,delay*2);}}
+        connected=false;if(!stopped)stopSelf();}
+    @Override public void onDestroy(){stopped=true;connected=false;if(worker!=null)worker.interrupt();Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();}
+}
