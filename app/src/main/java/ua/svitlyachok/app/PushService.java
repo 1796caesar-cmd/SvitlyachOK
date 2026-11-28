@@ -11,7 +11,9 @@ final class PushService {
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         channels(c); String channel=Store.prefs(c).getBoolean("sound",true)?"power_sound":"power_silent";
         PendingIntent pi=PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification note=new Notification.Builder(c,channel).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(pi).setAutoCancel(true).setColor(0xffffd324).build();
+        Notification.Builder builder=new Notification.Builder(c,channel).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentIntent(pi).setAutoCancel(true).setColor(0xffffd324);
+        if(body!=null&&!body.isEmpty())builder.setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body));
+        Notification note=builder.build();
         c.getSystemService(NotificationManager.class).notify((int)(System.currentTimeMillis()&0x7fffffff),note);
     }
 }

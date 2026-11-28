@@ -32,11 +32,41 @@ public class MonitorService extends Service {
     static void start(Context c){c.startForegroundService(new Intent(c,MonitorService.class));}
     static void stop(Context c){c.stopService(new Intent(c,MonitorService.class));}
     @Override public IBinder onBind(Intent i){return null;}
-    Notification note(String s){PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_notice).setContentTitle("СвітлячОК · Моніторинг").setContentText(s).setContentIntent(pi).setOngoing(true).setOnlyAlertOnce(true).build();}
-    void status(String s,boolean live){if(stopped)return;connected=live;Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(s));}
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,note("Підключення до Tuya…"));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
+    Notification note(boolean live, boolean checking){
+        PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        String title=checking?"Перевіряємо статус…":"Статус світла невідомий";
+        String body=checking?"":"Очікуємо відновлення зв’язку";
+        if(live){
+            ArrayList<Store.Event> events=Store.events(this);
+            if(!events.isEmpty()){
+                Store.Event last=events.get(events.size()-1);
+                title=last.online?"Світло є":"Світла немає";
+                body="Станом на "+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date());
+            }
+        }
+        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_notice)
+                .setContentTitle(title).setContentText(body).setContentIntent(pi)
+                .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
+    }
+    void status(String s,boolean live){if(stopped)return;connected=live;Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(live,false));}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,note(false,true));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
-    void record(String id,boolean online,long t,boolean snapshot){if(!active(id))return;ArrayList<Store.Event> a=Store.events(this);Store.Event last=a.isEmpty()?null:a.get(a.size()-1);if(last!=null&&(last.online==online||t<last.time))return;Store.add(this,t,online,snapshot);if(last==null)return;String time=new SimpleDateFormat("dd.MM HH:mm",new Locale("uk","UA")).format(new Date(t));String body=(snapshot?"Статус виявлено: ":"Час події Tuya: ")+time+(snapshot?". Точний час зміни невідомий.":"");if(online&&!snapshot&&!last.snapshot)body+=". Без зв’язку: "+MainActivity.duration(t-last.time);PushService.notice(this,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);}
+    static String outageDuration(long ms){
+        long minutes=Math.max(0L,ms)/60000L;
+        if(minutes==0)return "менше 1 хв";
+        long hours=minutes/60L;
+        return hours==0?minutes+" хв":hours+" год "+(minutes%60L)+" хв";
+    }
+    void record(String id,boolean online,long t,boolean snapshot){
+        if(!active(id))return;
+        ArrayList<Store.Event> a=Store.events(this);
+        Store.Event last=a.isEmpty()?null:a.get(a.size()-1);
+        if(last!=null&&(last.online==online||t<last.time))return;
+        Store.add(this,t,online,snapshot);
+        if(last==null)return;
+        String body=online?"Світла не було: "+((last.snapshot||snapshot)&&t-last.time>=60000L?"приблизно ":"")+outageDuration(t-last.time):"";
+        PushService.notice(this,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);
+    }
     void loop(){int delay=3;while(!stopped){String id=Store.prefs(this).getString("device_id","");if(!active(id))break;MqttClient mc=null;try{status("Підключення до Tuya…",false);TuyaClient api=new TuyaClient(this);JSONObject cfg=api.mqtt();URI uri=URI.create(cfg.getString("url"));if(!"ssl".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getPort()<1)throw new IllegalStateException("Tuya не надала захищений MQTT");
         BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>(256);CountDownLatch lost=new CountDownLatch(1);
         mc=new MqttClient("ssl://"+uri.getHost()+":"+uri.getPort(),cfg.getString("clientId"),new MemoryPersistence());client=mc;
