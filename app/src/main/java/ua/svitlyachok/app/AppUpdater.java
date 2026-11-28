@@ -87,8 +87,32 @@ final class AppUpdater {
     }
     private void showProgress(String title,boolean determinate){progress=new ProgressDialog(a);progress.setTitle(title);progress.setMessage(determinate?"Завантаження APK…":"Звернення до GitHub…");progress.setCancelable(false);if(determinate){progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(100);}progress.show();}
     private void dismiss(){if(progress!=null){progress.dismiss();progress=null;}}
-    void check(boolean manual){if(closed||busy){if(manual)toast("Перевірка або завантаження вже триває");return;}busy=true;if(manual)showProgress("Перевірка оновлень",false);
-        io.execute(()->{try{Release r=latest();ui(()->{busy=false;dismiss();if(r.code<=BuildConfig.VERSION_CODE){if(manual)toast("Встановлено останню версію");return;}if(!resumed)return;new AlertDialog.Builder(a).setTitle("Доступне оновлення "+r.version).setMessage("Встановлено: "+BuildConfig.VERSION_NAME+"\nНова версія: "+r.version+"\nAPK буде завантажено безпосередньо в додатку.").setPositiveButton("Завантажити",(d,w)->download(r)).setNegativeButton("Пізніше",null).show();});}catch(Exception e){ui(()->{busy=false;dismiss();if(manual)alert("Не вдалося перевірити",message(e));});}});
+    void check(boolean manual){
+        if(closed||busy){if(manual)toast("Перевірка або завантаження вже триває");return;}
+        busy=true;if(manual)showProgress("Перевірка оновлень",false);
+        io.execute(()->{try{
+            Release r=latest();
+            boolean ready=false;
+            if(r.code>BuildConfig.VERSION_CODE && apk.isFile()){
+                try{validate(apk,r.code);ready=true;}catch(Exception ignored){}
+            }
+            final boolean cached=ready;
+            ui(()->{
+                busy=false;dismiss();if(!resumed)return;
+                if(r.code<=BuildConfig.VERSION_CODE){
+                    if(manual)new AlertDialog.Builder(a).setTitle("Оновлень немає")
+                      .setMessage("Встановлена версія: "+BuildConfig.VERSION_NAME+"\nУ вас остання доступна версія.")
+                      .setPositiveButton("Добре",null).setNeutralButton("Доступ GitHub",(d,w)->configureToken()).show();
+                    return;
+                }
+                new AlertDialog.Builder(a).setTitle("Доступне оновлення")
+                  .setMessage("Встановлено: "+BuildConfig.VERSION_NAME+"\nНова версія: "+r.version+"\n"+(cached?"APK уже завантажено. Можна встановити.":"Оновлення завантажиться безпосередньо в додатку."))
+                  .setPositiveButton(cached?"Встановити":"Завантажити й оновити",(d,w)->{if(cached)installCached();else download(r);})
+                  .setNegativeButton("Пізніше",null).setNeutralButton("Доступ GitHub",(d,w)->configureToken()).show();
+            });
+        }catch(Exception e){ui(()->{busy=false;dismiss();if(manual&&resumed)new AlertDialog.Builder(a).setTitle("Не вдалося перевірити")
+          .setMessage(message(e)).setPositiveButton("Повторити",(d,w)->check(true))
+          .setNeutralButton("Доступ GitHub",(d,w)->configureToken()).setNegativeButton("Закрити",null).show();});}});
     }
     private String message(Exception e){return e instanceof IOException&&e.getMessage()!=null&&!e.getMessage().contains("https://")?e.getMessage():"Перевірте інтернет, доступ до GitHub і повторіть спробу.";}
     private void download(Release r){if(busy||closed)return;busy=true;showProgress("Оновлення "+r.version,true);
@@ -97,7 +121,7 @@ final class AppUpdater {
             try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(temp)){byte[] buf=new byte[32768];int n;while((n=in.read(buf))!=-1){if(Thread.currentThread().isInterrupted())throw new IOException("Завантаження перервано");count+=n;if(count>MAX_APK||count>r.size)throw new IOException("Неправильний розмір APK");out.write(buf,0,n);sha.update(buf,0,n);int pct=(int)(count*100/r.size);if(pct!=previous){previous=pct;ui(()->{if(progress!=null)progress.setProgress(pct);});}}}finally{c.disconnect();}
             if(count!=r.size)throw new IOException("APK завантажено не повністю");StringBuilder hex=new StringBuilder();for(byte b:sha.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));if(r.digest!=null&&r.digest.startsWith("sha256:")&&!r.digest.equalsIgnoreCase("sha256:"+hex))throw new IOException("Контрольна сума APK не збігається");
             validate(temp,r.code);if(apk.exists()&&!apk.delete())throw new IOException("Не вдалося замінити старий APK");if(!temp.renameTo(apk))throw new IOException("Не вдалося зберегти APK");
-            ui(()->{busy=false;dismiss();if(resumed)installCached();else toast("Оновлення завантажено. Відкрийте Налаштування → Оновлення.");});
+            ui(()->{busy=false;dismiss();if(resumed)installCached();else toast("Оновлення завантажено. Натисніть «Перевірити оновлення» повторно.");});
         }catch(Exception e){ui(()->{busy=false;dismiss();alert("Не вдалося завантажити",message(e));});}finally{temp.delete();}});
     }
     @SuppressWarnings("deprecation") private void validate(File file,long expected)throws Exception{
