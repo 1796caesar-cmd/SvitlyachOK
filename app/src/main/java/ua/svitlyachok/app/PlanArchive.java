@@ -1,0 +1,13 @@
+package ua.svitlyachok.app;
+import android.content.*;
+import org.json.*;
+import java.util.*;
+final class PlanArchive {
+    static final String KEY="published_plan_archive";
+    static JSONObject all(Context c){try{return new JSONObject(Store.prefs(c).getString(KEY,"{}"));}catch(Exception e){return new JSONObject();}}
+    static String key(String group,long date){return OutageSchedule.day(date)+"/"+group;}
+    static synchronized void save(Context c,String group,String raw,long now){JSONObject all=all(c);for(int offset=0;offset<=1;offset++){long date=TimelinePanel.plus(TimelinePanel.dayStart(now),offset);try{List<OutageSchedule.Window> list=OutageSchedule.parseDate(raw,group,date,false);JSONArray arr=new JSONArray();for(OutageSchedule.Window w:list)arr.put(new JSONObject().put("f",w.from).put("t",w.to).put("q",w.tentative));all.put(key(group,date),new JSONObject().put("windows",arr).put("at",now));}catch(Exception ignored){}}String cut=OutageSchedule.day(TimelinePanel.plus(TimelinePanel.dayStart(now),-366));ArrayList<String> remove=new ArrayList<>();for(Iterator<String> it=all.keys();it.hasNext();){String k=it.next();if(k.compareTo(cut)<0)remove.add(k);}for(String k:remove)all.remove(k);Store.prefs(c).edit().putString(KEY,all.toString()).apply();}
+    static List<OutageSchedule.Window> read(Context c,String group,long date){try{JSONArray arr=all(c).getJSONObject(key(group,date)).getJSONArray("windows");ArrayList<OutageSchedule.Window> list=new ArrayList<>();for(int i=0;i<arr.length();i++){JSONObject x=arr.getJSONObject(i);list.add(new OutageSchedule.Window(x.getInt("f"),x.getInt("t"),x.getBoolean("q")));}return list;}catch(Exception ignored){}try{if(group.equals(Store.prefs(c).getString("outage_cache_group","")))return OutageSchedule.parseDate(Store.prefs(c).getString("outage_cache_json",""),group,date,false);}catch(Exception ignored){}return null;}
+    static long at(long start,long end,int minutes){if(minutes==1440)return end;Calendar c=TimelinePanel.cal(start);c.set(Calendar.HOUR_OF_DAY,minutes/60);c.set(Calendar.MINUTE,minutes%60);return c.getTimeInMillis();}
+    static List<TimelinePanel.Segment> segments(List<OutageSchedule.Window> windows,long start,long end){ArrayList<TimelinePanel.Segment> out=new ArrayList<>();if(windows==null){out.add(new TimelinePanel.Segment(start,end,TimelinePanel.UNKNOWN));return out;}long pos=start;for(OutageSchedule.Window w:windows){long from=Math.max(pos,at(start,end,w.from)),to=Math.max(from,at(start,end,w.to));if(from>pos)out.add(new TimelinePanel.Segment(pos,from,TimelinePanel.ON));if(to>from)out.add(new TimelinePanel.Segment(from,to,w.tentative?TimelinePanel.TENTATIVE:TimelinePanel.OFF));pos=to;}if(pos<end)out.add(new TimelinePanel.Segment(pos,end,TimelinePanel.ON));return out;}
+}

@@ -33,6 +33,8 @@ final class OutageSchedule {
     private boolean closed;
     private long nextTick=0;
     private String renderedDay="";
+    private int dayOffset=0;
+    private long selectedDate(){return TimelinePanel.plus(TimelinePanel.dayStart(System.currentTimeMillis()),dayOffset);}
     OutageSchedule(MainActivity activity){a=activity;p=Store.prefs(a);}
     static boolean valid(String group){return Arrays.asList(GROUPS).contains(group);}
     static String day(long millis){SimpleDateFormat f=new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT);f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));return f.format(new Date(millis));}
@@ -42,11 +44,18 @@ final class OutageSchedule {
     static final class Window {int from,to;boolean tentative;Window(int f,int t,boolean q){from=f;to=t;tentative=q;}}
     static ArrayList<Window> parse(String raw,String group,long now) throws Exception {
         if(!valid(group))throw new IOException("Невідома підчерга");
+        return parseDate(raw,group,now,true);
+    }
+    static ArrayList<Window> parseDate(String raw,String group,long target,boolean requireToday) throws Exception {
+        if(!valid(group))throw new IOException("Невідома підчерга");
         JSONObject root=new JSONObject(raw);
         if(!"Zhytomyr".equals(root.optString("regionId")))throw new IOException("Неправильний регіон");
         JSONObject fact=root.getJSONObject("fact");long today=fact.getLong("today");
-        if(!day(today*1000L).equals(day(now)))throw new IOException("Графік ще не опубліковано на сьогодні");
-        JSONObject hours=fact.getJSONObject("data").getJSONObject(Long.toString(today)).getJSONObject("GPV"+group);
+        if(requireToday&&!day(today*1000L).equals(day(target)))throw new IOException("Графік ще не опубліковано на сьогодні");
+        JSONObject dates=fact.getJSONObject("data");String found=null;
+        for(Iterator<String> it=dates.keys();it.hasNext();){String k=it.next();try{if(day(Long.parseLong(k)*1000L).equals(day(target))) {found=k;break;}}catch(NumberFormatException ignored){}}
+        if(found==null)throw new IOException("Графік на цю дату ще не опубліковано");
+        JSONObject hours=dates.getJSONObject(found).getJSONObject("GPV"+group);
         JSONObject zones=root.getJSONObject("preset").getJSONObject("time_zone");
         ArrayList<Window> merged=new ArrayList<>();
         for(int h=1;h<=24;h++){
@@ -117,28 +126,28 @@ final class OutageSchedule {
         refreshIcon=a.text("⟳",27,a.YELLOW,true);a.center(refreshIcon);refreshButton.addView(refreshIcon,new LinearLayout.LayoutParams(a.dp(34),a.dp(36)));
         meta=a.text("—",13,a.MUTED,false);meta.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.addView(meta);header.addView(refreshButton);refreshTarget=refreshButton;
         a.press(refreshButton,()->refresh(true));showRefreshTime("—","Графік ще не завантажено");updateRefreshAnimation();card.addView(header);
-        a.add(card,centered("Сьогодні"+(valid(shownGroup)?" · Підчерга "+shownGroup:""),13,a.MUTED,true),4);
+        LinearLayout choices=a.horizontal();for(int i=0;i<2;i++){final int offset=i;TextView b=a.button((i==0?"Сьогодні":"Завтра")+(dayOffset==i&&valid(shownGroup)?" · "+shownGroup:""),dayOffset==i,()->{dayOffset=offset;a.render();});b.setMinHeight(a.dp(32));b.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));b.setTextSize(13);b.setSingleLine(true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);choices.addView(b,lp);}a.add(card,choices,3);
         if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
-    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){renderedDay=day(now);message("Оновлення графіка…");showRefreshTime("—","Графік ще не завантажено");}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
+    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
     private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;parse(p.getString("outage_cache_json",""),group,System.currentTimeMillis());return true;}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parse(raw,shownGroup,System.currentTimeMillis()));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
+        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
     }
     private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";settingsStatus.setText(status+(error.isEmpty()?"":"\n"+error));}
     private void refresh(boolean force){
         String group=p.getString("outage_group","");if(closed||!valid(group)){if(force)Toast.makeText(a,"Спочатку оберіть підчергу",Toast.LENGTH_SHORT).show();return;}
         boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached)showRefreshTime("—","Графік ще не завантажено");}
-        long now=System.currentTimeMillis();if(!force&&cached&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){settingsInfo();return;}
+        long now=System.currentTimeMillis();if(!force&&cacheValid(group)&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){if(label!=null&&!cached)message(dayOffset==1?"Графік на завтра ще не опубліковано":"Графік недоступний");settingsInfo();return;}
         if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");updateRefreshAnimation();settingsInfo();return;}
         if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
         inFlight=group;updateRefreshAnimation();lastAttempt=now;error="";if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();
         new Thread(()->{String raw=null,fail=null;try{raw=download();parse(raw,group,System.currentTimeMillis());}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
             final String data=raw,problem=fail;a.runOnUiThread(()->{inFlight="";stopRefreshAnimation();if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null||settingsStatus!=null)refresh(true);return;}
                 if(problem==null){ScheduleJob.accept(a,group,data);error="";}else error="Не вдалося оновити: "+problem;
-                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message("Графік недоступний");else if(problem!=null)showRefreshTime(localTime(p.getLong("outage_cache_fetched",0L))+" ⚠",error);}
+                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message(dayOffset==1&&problem==null?"Графік на завтра ще не опубліковано":"Графік недоступний");else if(problem!=null)showRefreshTime(localTime(p.getLong("outage_cache_fetched",0L))+" ⚠",error);}
                 settingsInfo();if(force&&(settingsStatus!=null||refreshTarget!=null))Toast.makeText(a,problem==null?"Графік оновлено":"Не вдалося оновити графік",Toast.LENGTH_SHORT).show();
             });},"outage-schedule").start();
     }

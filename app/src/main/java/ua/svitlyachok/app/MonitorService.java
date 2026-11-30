@@ -20,6 +20,7 @@ public class MonitorService extends Service {
     private volatile boolean stopped;
     private volatile long lastConfirmedAt;
     private Thread worker;
+    private final MonitorWatchdog watchdog=new MonitorWatchdog(this);
     private volatile MqttClient client;
     static final String CHANNEL="monitor_status";
     static volatile boolean connected=false;
@@ -76,7 +77,7 @@ public class MonitorService extends Service {
                 .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
     }
     void status(String s,boolean live){if(stopped)return;if(live)lastConfirmedAt=System.currentTimeMillis();connected=live;TimelinePanel.coverage(this,live);Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(live,false));}
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(connected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();}return START_STICKY;}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(connected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
     static String outageDuration(long ms){
         long minutes=Math.max(0L,ms)/60000L;
@@ -92,7 +93,7 @@ public class MonitorService extends Service {
         Store.add(this,t,online,snapshot);
         if(last==null)return;
         String body=online?"Світла не було: "+((last.snapshot||snapshot)&&t-last.time>=60000L?"приблизно ":"")+outageDuration(t-last.time):"";
-        PushService.notice(this,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);
+        PushService.notice(this,online?PushService.ON:PushService.OFF,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);
     }
     void loop(){int delay=3;while(!stopped){String id=Store.prefs(this).getString("device_id","");if(!active(id))break;MqttClient mc=null;try{status("Підключення до Tuya…",false);TuyaClient api=new TuyaClient(this);JSONObject cfg=api.mqtt();URI uri=URI.create(cfg.getString("url"));if(!"ssl".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getPort()<1)throw new IllegalStateException("Tuya не надала захищений MQTT");
         BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>(256);CountDownLatch lost=new CountDownLatch(1);
@@ -150,5 +151,5 @@ public class MonitorService extends Service {
         finally{connected=false;TimelinePanel.coverage(this,false);client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
         if(!stopped){if(Store.prefs(this).getString("monitor_status","").startsWith("MQTT"))status("Повторне підключення до Tuya…",false);try{Thread.sleep(delay*1000L);}catch(InterruptedException e){break;}delay=Math.min(60,delay*2);}}
         connected=false;if(!stopped)stopSelf();}
-    @Override public void onDestroy(){stopped=true;connected=false;TimelinePanel.coverage(this,false);if(worker!=null)worker.interrupt();Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();}
+    @Override public void onDestroy(){stopped=true;connected=false;watchdog.stop();TimelinePanel.coverage(this,false);if(worker!=null)worker.interrupt();Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();}
 }
