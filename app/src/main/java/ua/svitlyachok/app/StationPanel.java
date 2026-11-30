@@ -39,8 +39,10 @@ final class StationPanel {
         a.add(p,a.text(prefs.getString("name","Oukitel"),18,a.YELLOW,true),6);a.add(p,a.button("Змінити обліковий запис",false,this::loginDialog),8);
         interval(p,"Оновлення на активній вкладці",false);
         Switch sw=new Switch(a);sw.setText("Фонове оновлення");sw.setTextColor(a.WHITE);sw.setTextSize(16);sw.setChecked(StationClient.background(a));a.add(p,sw,10);
-        LinearLayout options=a.vertical();a.add(p,options,0);interval(options,"Інтервал фонового оновлення",true);options.setVisibility(sw.isChecked()?View.VISIBLE:View.GONE);
+        LinearLayout options=a.vertical();a.add(p,options,0);interval(options,"Інтервал фонового оновлення",true);
+        Switch smart=new Switch(a);smart.setText("Лише коли немає світла");smart.setTextColor(a.WHITE);smart.setChecked(prefs.getBoolean("smart_background",false));a.add(options,smart,8);smart.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("smart_background",on).apply();StationService.sync(a);});a.add(options,a.text("Потрібна налаштована розетка та підтверджений статус. При невідомому статусі фонові запити призупинено.",12,a.MUTED,false),5);options.setVisibility(sw.isChecked()?View.VISIBLE:View.GONE);
         sw.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean(StationClient.BACKGROUND,on).apply();options.setVisibility(on?View.VISIBLE:View.GONE);StationService.sync(a);});
+        StationAlerts.settings(a,p);
         a.add(p,a.text("Активні запити можуть будити дисплей. Час оновлення означає час отримання даних із хмари, а не гарантовано свіжий вимір.",12,a.MUTED,false),8);
         a.add(p,a.button("Від’єднати Oukitel",false,()->new AlertDialog.Builder(a).setTitle("Від’єднати станцію?").setMessage("Збережені логін, пароль, сесію та останні показники буде видалено. Моніторинг розетки не зміниться.").setPositiveButton("Від’єднати",(d,i)->{StationClient.clear(a);StationService.sync(a);a.render();}).setNegativeButton("Скасувати",null).show()),10);
     }

@@ -33,6 +33,7 @@ final class StationClient {
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("oukitel_module",Context.MODE_PRIVATE);}
     static boolean configured(Context c){return prefs(c).contains(SESSION);}
     static boolean background(Context c){return configured(c)&&prefs(c).getBoolean(BACKGROUND,false);}
+    static boolean allowedBackground(Context c){if(!background(c))return false;if(!prefs(c).getBoolean("smart_background",false))return true;if(!MonitorService.connected||!Store.prefs(c).getBoolean("monitor_enabled",false))return false;ArrayList<Store.Event> e=Store.events(c);return !e.isEmpty()&&!e.get(e.size()-1).online;}
     static int seconds(Context c,boolean bg){int def=bg?300:10;int v=prefs(c).getInt(bg?INTERVAL:FOREGROUND,def);for(int n:bg?BACKGROUND_CHOICES:FOREGROUND_CHOICES)if(v==n)return v;return def;}
     static String label(int n){return n==0?"Тільки вручну":n<60?n+" сек":n/60+" хв";}
     static String enc(String s)throws Exception{return URLEncoder.encode(s,"UTF-8");}
@@ -108,7 +109,7 @@ final class StationClient {
                 if(!permitted.getAsBoolean())return;
                 t=telemetry(renewed);nextLoginAttempt=0;
             }
-            synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(DATA,t.toString()).remove(ERROR).apply();}
+            synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null))){StationAlerts.check(c,cached(c),t);prefs(c).edit().putString(DATA,t.toString()).remove(ERROR).apply();}}
         }catch(Exception e){synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(ERROR,e instanceof IOException&&!(e instanceof java.net.SocketTimeoutException)&&!(e instanceof java.net.UnknownHostException)?e.getMessage():"Не вдалося отримати дані. Перевірте зв’язок або авторизацію.").apply();}}finally{busy.set(false);}});return true;
     }
 }
