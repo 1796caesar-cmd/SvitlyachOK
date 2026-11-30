@@ -18,7 +18,9 @@ import javax.crypto.spec.*;
 
 /** Wonderfree read-only telemetry, independent of Tuya. */
 final class StationClient {
-    static final String SESSION="session", DATA="data", ERROR="error";
+    static final String SESSION="session", DATA="data", ERROR="error", CREDENTIALS="credentials_enc";
+    private static long nextLoginAttempt=0;
+    static final class AuthException extends IOException {AuthException(String m){super(m);}}
     static final String FOREGROUND="foreground_seconds", BACKGROUND="background_enabled", INTERVAL="background_seconds";
     static final int[] FOREGROUND_CHOICES={0,5,10,15,30,60};
     static final int[] BACKGROUND_CHOICES={30,60,120,180,300,600,900,1800,3600};
@@ -56,17 +58,22 @@ final class StationClient {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);java.security.Key k=store.getKey(KEY,null);if(k instanceof SecretKey)return (SecretKey)k;if(!create)throw new IOException("Сесію не вдалося відновити");
         KeyGenerator g=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");g.init(new KeyGenParameterSpec.Builder(KEY,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());return g.generateKey();
     }
-    static synchronized void save(Context c,Device d)throws Exception{
-        JSONObject j=new JSONObject().put("token",d.token).put("pk",d.pk).put("dk",d.dk).put("name",d.name);
-        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));byte[] iv=cipher.getIV(),payload=cipher.doFinal(bytes(j.toString()));byte[] raw=new byte[iv.length+payload.length];System.arraycopy(iv,0,raw,0,iv.length);System.arraycopy(payload,0,raw,iv.length,payload.length);
-        if(!prefs(c).edit().putString(SESSION,Base64.encodeToString(raw,Base64.NO_WRAP)).putString("name",d.name).putBoolean(BACKGROUND,false).remove(DATA).remove(ERROR).commit())throw new IOException("Не вдалося зберегти сесію");
-        lastWake=-300000;wakeDevice="";
+    private static String seal(JSONObject j)throws Exception{
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key(true));byte[] iv=cipher.getIV(),payload=cipher.doFinal(bytes(j.toString()));byte[] raw=new byte[iv.length+payload.length];System.arraycopy(iv,0,raw,0,iv.length);System.arraycopy(payload,0,raw,iv.length,payload.length);return Base64.encodeToString(raw,Base64.NO_WRAP);
     }
-    static synchronized void clear(Context c){prefs(c).edit().remove(SESSION).remove("name").remove(DATA).remove(ERROR).putBoolean(BACKGROUND,false).apply();lastWake=-300000;wakeDevice="";}
-    static Device load(String encoded)throws Exception{byte[] raw=Base64.decode(encoded,Base64.NO_WRAP);if(raw.length<29)throw new IOException("Сесію пошкоджено");Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Arrays.copyOfRange(raw,0,12)));JSONObject j=new JSONObject(new String(cipher.doFinal(Arrays.copyOfRange(raw,12,raw.length)),StandardCharsets.UTF_8));return new Device(j.getString("token"),j.getString("pk"),j.getString("dk"),j.getString("name"));}
+    private static JSONObject unseal(String encoded)throws Exception{byte[] raw=Base64.decode(encoded,Base64.NO_WRAP);if(raw.length<29)throw new IOException("Сесію пошкоджено");Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(false),new GCMParameterSpec(128,Arrays.copyOfRange(raw,0,12)));return new JSONObject(new String(cipher.doFinal(Arrays.copyOfRange(raw,12,raw.length)),StandardCharsets.UTF_8));}
+    private static String encodeDevice(Device d)throws Exception{return seal(new JSONObject().put("token",d.token).put("pk",d.pk).put("dk",d.dk).put("name",d.name));}
+    static JSONObject credentials(Context c){try{String v=prefs(c).getString(CREDENTIALS,null);return v==null?new JSONObject():unseal(v);}catch(Exception e){return new JSONObject();}}
+    static synchronized void save(Context c,Device d,String email,String password)throws Exception{
+        String encrypted=seal(new JSONObject().put("email",email).put("password",password));
+        if(!prefs(c).edit().putString(SESSION,encodeDevice(d)).putString(CREDENTIALS,encrypted).putString("name",d.name).putBoolean(BACKGROUND,false).remove(DATA).remove(ERROR).commit())throw new IOException("Не вдалося зберегти сесію");
+        lastWake=-300000;wakeDevice="";nextLoginAttempt=0;
+    }
+    static synchronized void clear(Context c){prefs(c).edit().remove(SESSION).remove(CREDENTIALS).remove("name").remove(DATA).remove(ERROR).putBoolean(BACKGROUND,false).apply();lastWake=-300000;wakeDevice="";nextLoginAttempt=0;}
+    static Device load(String encoded)throws Exception{JSONObject j=unseal(encoded);return new Device(j.getString("token"),j.getString("pk"),j.getString("dk"),j.getString("name"));}
     static JSONObject request(String path,String method,String body,String token,boolean json)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(BASE+path).openConnection();try{c.setInstanceFollowRedirects(false);c.setRequestMethod(method);c.setConnectTimeout(10000);c.setReadTimeout(20000);c.setRequestProperty("X-Q-Language","en");c.setRequestProperty("quec-random-url",UUID.randomUUID().toString());c.setRequestProperty("app-info","[Pixel][Google][raven][33]");if(token!=null)c.setRequestProperty("Authorization",token);if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type",json?"application/json":"application/x-www-form-urlencoded");try(OutputStream o=c.getOutputStream()){o.write(bytes(body));}}
-            int status=c.getResponseCode();if(status==401||status==403)throw new IOException("Авторизація недійсна. Підключіть станцію повторно.");if(status<200||status>=300)throw new IOException("Помилка Wonderfree (HTTP "+status+")");try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>2000000)throw new IOException("Завелика відповідь сервера");}return new JSONObject(out.toString("UTF-8"));}
+            int status=c.getResponseCode();if(status==401||status==403)throw new AuthException("Авторизація Wonderfree недійсна");if(status<200||status>=300)throw new IOException("Помилка Wonderfree (HTTP "+status+")");try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>2000000)throw new IOException("Завелика відповідь сервера");}return new JSONObject(out.toString("UTF-8"));}
         }finally{c.disconnect();}
     }
     private static void wake(Device d)throws Exception{
@@ -78,14 +85,30 @@ final class StationClient {
     }
     static JSONObject telemetry(Device d)throws Exception{
         JSONObject response=request("/v2/binding/enduserapi/getDeviceBusinessAttributes?pk="+enc(d.pk)+"&dk="+enc(d.dk),"GET",null,d.token,false);
-        int code=response.optInt("code",200);if(code!=0&&code!=200)throw new IOException("Wonderfree не повернув показники (код "+code+"). За потреби підключіть станцію повторно.");
+        int code=response.optInt("code",200);if(code==5032)throw new AuthException("Сесія Wonderfree недійсна (5032)");if(code!=0&&code!=200)throw new IOException("Wonderfree не повернув показники (код "+code+"). За потреби підключіть станцію повторно.");
         JSONObject data=response.optJSONObject("data");JSONArray items=data==null?null:data.optJSONArray("customizeTslInfo");if(items==null)throw new IOException("Показники станції недоступні");
         HashMap<Integer,Double> vals=new HashMap<>();for(int i=0;i<items.length();i++){JSONObject x=items.optJSONObject(i);if(x==null)continue;double v=x.optDouble("resourceValce",Double.NaN);if(Double.isFinite(v))vals.put(x.optInt("abId"),v);}
         if(!vals.containsKey(1)&&!vals.containsKey(4)&&!vals.containsKey(5))throw new IOException("Немає коректних показників станції");
         JSONObject out=new JSONObject().put("time",System.currentTimeMillis());if(vals.containsKey(1)){double v=vals.get(1);if(v>=0&&v<=100)out.put("battery",(int)v);}if(vals.containsKey(4))out.put("input",vals.get(4));if(vals.containsKey(5))out.put("output",vals.get(5));if(vals.containsKey(14))out.put("temperature",vals.get(14));if(vals.containsKey(2)&&vals.containsKey(4)&&vals.containsKey(5)&&vals.get(5)>vals.get(4)&&vals.get(5)>0&&vals.get(2)>=0)out.put("remaining",vals.get(2).longValue());return out;
     }
     static JSONObject cached(Context c){try{return new JSONObject(prefs(c).getString(DATA,"{}"));}catch(Exception e){return new JSONObject();}}
-    static boolean refresh(Context context,BooleanSupplier permitted){Context c=context.getApplicationContext();String session=prefs(c).getString(SESSION,null);if(session==null||!permitted.getAsBoolean()||!busy.compareAndSet(false,true))return false;
-        NETWORK.execute(()->{try{if(!permitted.getAsBoolean()||!session.equals(prefs(c).getString(SESSION,null)))return;Device d=load(session);try{wake(d);}catch(Exception ignored){}if(!permitted.getAsBoolean()||!session.equals(prefs(c).getString(SESSION,null)))return;JSONObject t=telemetry(d);synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(DATA,t.toString()).remove(ERROR).apply();}}catch(Exception e){synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(ERROR,e instanceof IOException&&!(e instanceof java.net.SocketTimeoutException)&&!(e instanceof java.net.UnknownHostException)?e.getMessage():"Не вдалося отримати дані. Перевірте зв’язок або авторизацію.").apply();}}finally{busy.set(false);}});return true;
+    static boolean refresh(Context context,BooleanSupplier permitted){Context c=context.getApplicationContext();String original=prefs(c).getString(SESSION,null);if(original==null||!permitted.getAsBoolean()||!busy.compareAndSet(false,true))return false;
+        NETWORK.execute(()->{String session=original;try{
+            if(!permitted.getAsBoolean()||!session.equals(prefs(c).getString(SESSION,null)))return;
+            Device d=load(session);JSONObject t;
+            try{try{wake(d);}catch(Exception ignored){}if(!permitted.getAsBoolean()||!session.equals(prefs(c).getString(SESSION,null)))return;t=telemetry(d);}
+            catch(AuthException expired){
+                if(!permitted.getAsBoolean()||!session.equals(prefs(c).getString(SESSION,null)))return;
+                JSONObject saved=credentials(c);String email=saved.optString("email"),password=saved.optString("password");
+                if(email.isEmpty()||password.isEmpty())throw new IOException("Відкрийте налаштування Oukitel та увійдіть один раз, щоб зберегти пароль.");
+                long now=SystemClock.elapsedRealtime();if(now<nextLoginAttempt)throw new IOException("Очікуємо повторної авторизації Wonderfree");nextLoginAttempt=now+300000L;
+                Device renewed=null;for(Device candidate:login(email,password))if(d.pk.equals(candidate.pk)&&d.dk.equals(candidate.dk)){renewed=candidate;break;}
+                if(renewed==null)throw new IOException("Раніше вибрану станцію не знайдено в акаунті");
+                synchronized(StationClient.class){if(!session.equals(prefs(c).getString(SESSION,null)))return;String fresh=encodeDevice(renewed);if(!prefs(c).edit().putString(SESSION,fresh).commit())throw new IOException("Не вдалося зберегти нову сесію");session=fresh;}
+                if(!permitted.getAsBoolean())return;
+                t=telemetry(renewed);nextLoginAttempt=0;
+            }
+            synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(DATA,t.toString()).remove(ERROR).apply();}
+        }catch(Exception e){synchronized(StationClient.class){if(session.equals(prefs(c).getString(SESSION,null)))prefs(c).edit().putString(ERROR,e instanceof IOException&&!(e instanceof java.net.SocketTimeoutException)&&!(e instanceof java.net.UnknownHostException)?e.getMessage():"Не вдалося отримати дані. Перевірте зв’язок або авторизацію.").apply();}}finally{busy.set(false);}});return true;
     }
 }

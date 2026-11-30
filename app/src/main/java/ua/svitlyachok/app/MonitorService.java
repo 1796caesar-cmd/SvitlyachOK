@@ -107,6 +107,7 @@ public class MonitorService extends Service {
         // Subscribe before the initial REST snapshot so subsequent changes are not missed.
         snapshot(api,id,owner);delay=3;
         long lastCheck=SystemClock.elapsedRealtime();
+        long lastTokenCheck=lastCheck;
         boolean backupWasEnabled=Store.prefs(this).getBoolean("tuya_backup_check",false);
         long expires=SystemClock.elapsedRealtime()+Math.max(30,cfg.optLong("expireTime",7200)-60)*1000L;
         while(active(id)&&mc.isConnected()&&lost.getCount()>0&&SystemClock.elapsedRealtime()<expires){
@@ -134,6 +135,7 @@ public class MonitorService extends Service {
                 }
             }
             long elapsed=SystemClock.elapsedRealtime();
+            if(elapsed-lastTokenCheck>=60000L){api.maintain();lastTokenCheck=SystemClock.elapsedRealtime();}
             // Read current preferences on each existing MQTT loop iteration.
             // No service restart, extra timer or background polling when disabled.
             boolean backupEnabled=Store.prefs(this).getBoolean("tuya_backup_check",false);
