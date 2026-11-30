@@ -5,7 +5,7 @@ import android.content.*;
 import android.widget.*;
 import android.view.View;
 import java.util.*;
-/** Android scheduled work, independent of the MQTT and Oukitel services. */
+/** Android scheduled work, independent of the MQTT service. */
 public class ScheduleJob extends JobService {
     static final String ENABLED="outage_background", ERROR="outage_background_error", INTERVAL="outage_background_minutes";
     static final int ID=1903;

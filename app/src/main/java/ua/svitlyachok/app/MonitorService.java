@@ -24,6 +24,12 @@ public class MonitorService extends Service {
     private volatile MqttClient client;
     static final String CHANNEL="monitor_status";
     static volatile boolean connected=false;
+    // Raw transport state is separate from the debounced status shown to the user.
+    static volatile boolean visibleConnected=false;
+    private final Handler graceHandler=new Handler(Looper.getMainLooper());
+    private final ConnectionGrace grace=new ConnectionGrace();
+    private String pendingStatus="Очікуємо відновлення зв’язку";
+    private final Runnable graceExpired=this::refreshGrace;
     static final AtomicBoolean checkRequested=new AtomicBoolean(false);
     static final int[] BACKUP_SECONDS={30,60,120,180,300,600,900,1800,3600};
     static final int DEFAULT_BACKUP_SECONDS=300;
@@ -76,8 +82,41 @@ public class MonitorService extends Service {
                 .setContentTitle(title).setContentText(body).setContentIntent(pi)
                 .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
     }
-    void status(String s,boolean live){if(stopped)return;if(live)lastConfirmedAt=System.currentTimeMillis();connected=live;TimelinePanel.coverage(this,live);Store.prefs(this).edit().putString("monitor_status",s).apply();getSystemService(NotificationManager.class).notify(1901,note(live,false));}
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(connected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
+    private void publishStatus(String s,boolean live){
+        visibleConnected=live;
+        Store.prefs(this).edit().putString("monitor_status",s).apply();
+        getSystemService(NotificationManager.class).notify(1901,note(live,false));
+    }
+    private void commitLoss(){
+        if(grace.visible && grace.expired(SystemClock.elapsedRealtime())){
+            long from=grace.lossWall;
+            grace.hide();
+            TimelinePanel.coverageAt(this,false,from);
+            publishStatus(pendingStatus,false);
+        }
+    }
+    synchronized void refreshGrace(){
+        if(stopped||connected)return;
+        commitLoss();
+        graceHandler.removeCallbacks(graceExpired);
+        if(grace.visible && grace.pending())graceHandler.postDelayed(graceExpired,Math.max(1L,grace.remaining(SystemClock.elapsedRealtime())));
+    }
+    synchronized void status(String s,boolean live){
+        if(stopped)return;
+        long elapsed=SystemClock.elapsedRealtime(),now=System.currentTimeMillis();
+        if(live){
+            // If Android delayed the timer, preserve a real long gap before recovery.
+            commitLoss();
+            connected=true;lastConfirmedAt=now;grace.confirm();
+            graceHandler.removeCallbacks(graceExpired);
+            TimelinePanel.coverage(this,true);publishStatus(s,true);
+        }else{
+            connected=false;pendingStatus=s;grace.lose(elapsed,now);
+            if(grace.visible)refreshGrace();
+            else {TimelinePanel.coverage(this,false);publishStatus(s,false);}
+        }
+    }
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(visibleConnected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
     static String outageDuration(long ms){
         long minutes=Math.max(0L,ms)/60000L;
@@ -148,8 +187,14 @@ public class MonitorService extends Service {
             }
         }
         }catch(InterruptedException e){break;}catch(Exception e){if(!stopped){String reason=e instanceof java.io.IOException||e instanceof IllegalStateException?e.getMessage():e.getClass().getSimpleName();status("Немає зв’язку · "+(reason==null?"повтор":reason.replaceAll("https?://\\S+","[адреса]")),false);}}
-        finally{connected=false;TimelinePanel.coverage(this,false);client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
+        finally{if(!stopped&&connected)status("Повторне підключення до Tuya…",false);client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
         if(!stopped){if(Store.prefs(this).getString("monitor_status","").startsWith("MQTT"))status("Повторне підключення до Tuya…",false);try{Thread.sleep(delay*1000L);}catch(InterruptedException e){break;}delay=Math.min(60,delay*2);}}
-        connected=false;if(!stopped)stopSelf();}
-    @Override public void onDestroy(){stopped=true;connected=false;watchdog.stop();TimelinePanel.coverage(this,false);if(worker!=null)worker.interrupt();Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();}
+        if(!stopped)stopSelf();}
+    @Override public synchronized void onDestroy(){
+        stopped=true;connected=false;visibleConnected=false;
+        graceHandler.removeCallbacks(graceExpired);watchdog.stop();
+        if(grace.pending())TimelinePanel.coverageAt(this,false,grace.lossWall);else TimelinePanel.coverage(this,false);
+        grace.reset();if(worker!=null)worker.interrupt();
+        Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();
+    }
 }

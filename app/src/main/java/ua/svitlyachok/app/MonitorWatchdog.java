@@ -3,7 +3,7 @@ import android.content.*;
 import android.os.*;
 final class MonitorWatchdog {
     private final MonitorService service;private final Handler handler=new Handler(Looper.getMainLooper());private long since=-1;private boolean running;
-    private final Runnable tick=new Runnable(){public void run(){if(!running)return;check();handler.postDelayed(this,5000);}};
+    private final Runnable tick=new Runnable(){public void run(){if(!running)return;service.refreshGrace();check();handler.postDelayed(this,5000);}};
     MonitorWatchdog(MonitorService s){service=s;}
     void start(){if(running)return;running=true;since=SystemClock.elapsedRealtime();handler.post(tick);}
     void stop(){running=false;handler.removeCallbacks(tick);if(!Store.prefs(service).getBoolean("monitor_enabled",false))clear();}
