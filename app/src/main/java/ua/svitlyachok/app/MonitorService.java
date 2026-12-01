@@ -40,13 +40,32 @@ public class MonitorService extends Service {
         return DEFAULT_BACKUP_SECONDS;
     }
     static void requestCheck(){checkRequested.set(true);}
+    private static final AtomicBoolean voltageRequested=new AtomicBoolean(false);
+    private final ExecutorService voltageExecutor=Executors.newSingleThreadExecutor(r->new Thread(r,"tuya-voltage"));
+    static volatile boolean voltageBusy=false;
+    static volatile long voltageRequestAt=0;
+    static volatile long voltageFinishedAt=0;
+    static volatile String voltageResult="";
+    static synchronized void requestVoltage(){if(voltageBusy||voltageRequested.get())return;voltageRequestAt=SystemClock.elapsedRealtime();voltageResult="";voltageRequested.set(true);}
+    static synchronized boolean voltagePending(){if(voltageRequested.get()&&SystemClock.elapsedRealtime()-voltageRequestAt>60000L){voltageRequested.set(false);voltageResult="Немає зв’язку з Tuya";voltageFinishedAt=SystemClock.elapsedRealtime();}return voltageRequested.get()||voltageBusy;}
+    static synchronized boolean beginVoltage(boolean automatic){voltagePending();if(voltageBusy)return false;if(!voltageRequested.getAndSet(false)&&!automatic)return false;voltageBusy=true;return true;}
+    static synchronized void finishVoltage(String result){voltageResult=result;voltageFinishedAt=SystemClock.elapsedRealtime();voltageBusy=false;}
+    private boolean readVoltage(String id,JSONObject device,long now){return voltage.report(this,id,device.opt("status"),now,false)||voltage.report(this,id,device.opt("dps"),now,false);}
+    private String acceptVoltageSnapshot(String id,JSONObject device,long requestedAt) throws Exception {
+        if(!active(id))return "Моніторинг зупинено";
+        if(!device.getBoolean("online"))return "Розетка офлайн";
+        ArrayList<Store.Event> events=Store.events(this);
+        if(events.isEmpty()||!events.get(events.size()-1).online)return "Розетка офлайн";
+        if(Store.prefs(this).getLong(Voltage.RECEIVED,0)>requestedAt)return ""; // A newer MQTT or backup report arrived while REST was in flight.
+        return readVoltage(id,device,System.currentTimeMillis())?"":"Tuya не повернула нових даних напруги";
+    }
     String shortTime(long t){return new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(t));}
     private Voltage.Decoder voltage=new Voltage.Decoder();
     void snapshot(TuyaClient api,String id,String owner) throws Exception {
         JSONObject device=api.deviceSnapshot(id,owner);boolean on=device.getBoolean("online");
         if(!active(id))return;
         long now=System.currentTimeMillis();record(id,on,now,true);
-        if(on){voltage.report(this,id,device.opt("status"),now,false);voltage.report(this,id,device.opt("dps"),now,false);}else Voltage.unavailable(this);
+        if(on){readVoltage(id,device,now);}else Voltage.unavailable(this);
         status("MQTT підключено · перевірка Tuya: "+(on?"онлайн":"офлайн")+" · "+shortTime(now),true);
     }
     static void start(Context c){c.startForegroundService(new Intent(c,MonitorService.class));}
@@ -118,7 +137,7 @@ public class MonitorService extends Service {
             else {TimelinePanel.coverage(this,false);publishStatus(s,false);}
         }
     }
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(visibleConnected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){Store.prefs(this).edit().remove(Voltage.VALUE).remove(Voltage.TIME).apply();TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(visibleConnected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){Store.prefs(this).edit().remove(Voltage.VALUE).remove(Voltage.TIME).remove(Voltage.RECEIVED).remove(Voltage.LAST_TIMED).apply();TimelinePanel.begin(this);stopped=false;worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
     static String outageDuration(long ms){
         long minutes=Math.max(0L,ms)/60000L;
@@ -137,7 +156,7 @@ public class MonitorService extends Service {
         String body=online?"Світла не було: "+((last.snapshot||snapshot)&&t-last.time>=60000L?"приблизно ":"")+outageDuration(t-last.time):"";
         PushService.notice(this,online?PushService.ON:PushService.OFF,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);
     }
-    void loop(){int delay=3;while(!stopped){String id=Store.prefs(this).getString("device_id","");if(!active(id))break;MqttClient mc=null;try{status("Підключення до Tuya…",false);TuyaClient api=new TuyaClient(this);JSONObject cfg=api.mqtt();URI uri=URI.create(cfg.getString("url"));if(!"ssl".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getPort()<1)throw new IllegalStateException("Tuya не надала захищений MQTT");
+    void loop(){int delay=3;while(!stopped){String id=Store.prefs(this).getString("device_id","");if(!active(id))break;MqttClient mc=null;Future<JSONObject> voltageFuture=null;long voltageStartedAt=0L;try{status("Підключення до Tuya…",false);TuyaClient api=new TuyaClient(this);JSONObject cfg=api.mqtt();URI uri=URI.create(cfg.getString("url"));if(!"ssl".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getPort()<1)throw new IllegalStateException("Tuya не надала захищений MQTT");
         BlockingQueue<JSONObject> queue=new LinkedBlockingQueue<>(256);CountDownLatch lost=new CountDownLatch(1);
         mc=new MqttClient("ssl://"+uri.getHost()+":"+uri.getPort(),cfg.getString("clientId"),new MemoryPersistence());client=mc;
         mc.setCallback(new MqttCallback(){public void connectionLost(Throwable t){lost.countDown();}public void deliveryComplete(IMqttDeliveryToken t){}public void messageArrived(String topic,MqttMessage message){try{JSONObject m=new JSONObject(new String(message.getPayload(),StandardCharsets.UTF_8));int protocol=m.optInt("protocol");if(protocol==4){JSONObject d=m.optJSONObject("data");if(d!=null&&id.equals(d.optString("devId")))queue.offer(m);}
@@ -153,6 +172,7 @@ public class MonitorService extends Service {
         snapshot(api,id,owner);delay=3;
         long lastCheck=SystemClock.elapsedRealtime();
         long lastTokenCheck=lastCheck;
+        long lastVoltageCheck=lastCheck;
         boolean backupWasEnabled=Store.prefs(this).getBoolean("tuya_backup_check",false);
         long expires=SystemClock.elapsedRealtime()+Math.max(30,cfg.optLong("expireTime",7200)-60)*1000L;
         while(active(id)&&mc.isConnected()&&lost.getCount()>0&&SystemClock.elapsedRealtime()<expires){
@@ -162,7 +182,7 @@ public class MonitorService extends Service {
                 if(data!=null){
                     if(m.optInt("protocol")==4&&id.equals(data.optString("devId"))){
                         ArrayList<Store.Event> readings=Store.events(this);
-                        if(!readings.isEmpty()&&readings.get(readings.size()-1).online){long t=m.optLong("t",System.currentTimeMillis());voltage.report(this,id,data.opt("status"),t,true);voltage.report(this,id,data.opt("dps"),t,true);}
+                        if(!readings.isEmpty()&&readings.get(readings.size()-1).online){long t=m.optLong("t",System.currentTimeMillis());if(!voltage.report(this,id,data.opt("status"),t,true))voltage.report(this,id,data.opt("dps"),t,true);}
                     }
                     JSONObject biz=data.optJSONObject("bizData");String code=data.optString("bizCode");
                     boolean isOn="online".equals(code)||"deviceOnline".equals(code),isOff="offline".equals(code)||"deviceOffline".equals(code);
@@ -192,16 +212,31 @@ public class MonitorService extends Service {
             backupWasEnabled=backupEnabled;
             long interval=backupSeconds(this)*1000L;
             if(checkRequested.getAndSet(false)||(backupEnabled&&elapsed-lastCheck>=interval)){
-                snapshot(api,id,owner);lastCheck=SystemClock.elapsedRealtime();
+                snapshot(api,id,owner);lastCheck=SystemClock.elapsedRealtime();lastVoltageCheck=lastCheck;
+            }
+            // Separate executor: frequent voltage requests must not block MQTT event handling.
+            if(voltageFuture!=null&&voltageFuture.isDone()){
+                String result="";
+                try{result=acceptVoltageSnapshot(id,voltageFuture.get(),voltageStartedAt);}catch(InterruptedException e){throw e;}catch(Exception e){result="Не вдалося отримати напругу";}
+                finally{voltageFuture=null;lastVoltageCheck=SystemClock.elapsedRealtime();finishVoltage(result);}
+            }
+            int voltageInterval=Voltage.interval(this);
+            long voltageElapsed=SystemClock.elapsedRealtime();
+            ArrayList<Store.Event> voltageEvents=Store.events(this);
+            boolean socketOnline=!voltageEvents.isEmpty()&&voltageEvents.get(voltageEvents.size()-1).online;
+            if(voltageFuture==null&&beginVoltage(socketOnline&&voltageInterval>0&&voltageElapsed-lastVoltageCheck>=voltageInterval*1000L)){
+                voltageStartedAt=System.currentTimeMillis();
+                // This request only reads the home snapshot. No changes to outage or coverage history.
+                voltageFuture=voltageExecutor.submit(()->api.deviceSnapshot(id,owner));
             }
         }
         }catch(InterruptedException e){break;}catch(Exception e){if(!stopped){String reason=e instanceof java.io.IOException||e instanceof IllegalStateException?e.getMessage():e.getClass().getSimpleName();status("Немає зв’язку · "+(reason==null?"повтор":reason.replaceAll("https?://\\S+","[адреса]")),false);}}
-        finally{if(!stopped&&connected)status("Повторне підключення до Tuya…",false);client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
+        finally{if(voltageFuture!=null){voltageFuture.cancel(true);finishVoltage("Перервано зв’язок з Tuya");}if(!stopped&&connected)status("Повторне підключення до Tuya…",false);client=null;if(mc!=null){try{if(mc.isConnected())mc.disconnectForcibly(0,1000);}catch(Exception ignored){}try{mc.close(true);}catch(Exception ignored){}}}
         if(!stopped){if(Store.prefs(this).getString("monitor_status","").startsWith("MQTT"))status("Повторне підключення до Tuya…",false);try{Thread.sleep(delay*1000L);}catch(InterruptedException e){break;}delay=Math.min(60,delay*2);}}
         if(!stopped)stopSelf();}
     @Override public synchronized void onDestroy(){
-        stopped=true;connected=false;visibleConnected=false;
-        graceHandler.removeCallbacks(graceExpired);watchdog.stop();
+        stopped=true;connected=false;visibleConnected=false;voltageRequested.set(false);voltageBusy=false;voltageResult="";
+        graceHandler.removeCallbacks(graceExpired);watchdog.stop();voltageExecutor.shutdownNow();
         if(grace.pending())TimelinePanel.coverageAt(this,false,grace.lossWall);else TimelinePanel.coverage(this,false);
         grace.reset();if(worker!=null)worker.interrupt();
         Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();

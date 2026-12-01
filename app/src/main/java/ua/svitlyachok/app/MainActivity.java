@@ -20,7 +20,7 @@ import java.util.*;
 public class MainActivity extends Activity {
     private SoundSettings sounds; private AppUpdater updater; private TuyaSetup tuya; private OutageSchedule outages;
     final int BG=0xff06172d, BLUE=0xff0b416e, DARK=0xff092443, EDGE=0xff317db3, YELLOW=0xffffd324, WHITE=0xfff5f9ff, MUTED=0xffa9c9e8;
-    LinearLayout root, body; TextView voltageValue,voltageLabel; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false}; int page=0, period=0; int statOffset=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
+    LinearLayout root, body; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування"}; final String[] icons={"⌂","▤","▥","⚙"};
     final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (Voltage.HISTORY.equals(k)&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2))))h.post(this::render);};
     long lastStatMinute=-1;
@@ -35,8 +35,8 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){if(backgroundPage||diagnosticsPage){backgroundPage=false;diagnosticsPage=false;render();}else super.onBackPressed();}
     @Override protected void onPause(){if(updater!=null)updater.pause();if(sounds!=null)sounds.stop();super.onPause();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(sounds!=null)sounds.result(request,result,data);}
-    @Override protected void onStop(){h.removeCallbacks(tick);super.onStop();}
-    @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);if(updater!=null)updater.close();if(tuya!=null)tuya.close();if(outages!=null)outages.close();super.onDestroy();}
+    @Override protected void onStop(){h.removeCallbacks(tick);stopVoltageAnimation();super.onStop();}
+    @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);stopVoltageAnimation();Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);if(updater!=null)updater.close();if(tuya!=null)tuya.close();if(outages!=null)outages.close();super.onDestroy();}
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     ArrayList<Store.Event> events(){return Store.events(this);}
     Store.Event latest(){ArrayList<Store.Event>a=events();return a.isEmpty()?null:a.get(a.size()-1);}
@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     TextView button(String name,boolean gold,Runnable r){TextView b=text(name,16,gold?BG:WHITE,true);center(b);b.setMinHeight(dp(51));b.setPadding(dp(10),dp(10),dp(10),dp(10));raised(b,gold,false);press(b,r);return b;}
     void showSplash(){LinearLayout s=vertical();s.setBackgroundColor(BG);s.setGravity(Gravity.CENTER);ImageView img=new ImageView(this);img.setImageResource(R.drawable.splash_art);img.setScaleType(ImageView.ScaleType.FIT_CENTER);s.addView(img,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(YELLOW));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(40),dp(40));lp.bottomMargin=dp(40);s.addView(pb,lp);setContentView(s);}
     boolean outageEnabled(){return Store.prefs(this).getBoolean("show_outage_schedule",true);}
-    void render(){if(splash||isFinishing()||isDestroyed())return;if(page==2&&timelineGesture){timelineRenderPending=true;return;}int oldY=renderedPage==page&&renderedBackground==backgroundPage&&contentScroll!=null?contentScroll.getScrollY():0;renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();voltageValue=null;voltageLabel=null;root=vertical();root.setClipChildren(true);root.setClipToPadding(true);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff06172d,0xff09284a,0xff041327}));root.setPadding(dp(12),dp(7),dp(12),dp(8));setContentView(root);
+    void render(){if(splash||isFinishing()||isDestroyed())return;if(page==2&&timelineGesture){timelineRenderPending=true;return;}int oldY=renderedPage==page&&renderedBackground==backgroundPage&&contentScroll!=null?contentScroll.getScrollY():0;renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();voltageValue=null;voltageLabel=null;voltageRefresh=null;root=vertical();root.setClipChildren(true);root.setClipToPadding(true);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff06172d,0xff09284a,0xff041327}));root.setPadding(dp(12),dp(7),dp(12),dp(8));setContentView(root);
         LinearLayout head=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.firefly);head.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView name=text(page==0?"СвітлячОК":backgroundPage&&page==3?"Фонова робота":diagnosticsPage&&page==3?"Діагностика":tabs[page],23,WHITE,true);name.setPadding(dp(9),0,0,0);head.addView(name,new LinearLayout.LayoutParams(0,-2,1));add(root,head,0);
         body=vertical();
         if(page==0){body.setPadding(dp(4),dp(2),dp(4),dp(5));HomeFit fit=new HomeFit();fit.addView(body,new android.view.ViewGroup.LayoutParams(-1,-2));root.addView(fit,new LinearLayout.LayoutParams(-1,0,1));}
@@ -105,9 +105,16 @@ public class MainActivity extends Activity {
         ImageView lamp=new ImageView(this);lamp.setImageResource(e==null?R.drawable.ic_sun_unknown:e.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off);lamp.setColorFilter(e!=null&&e.online?YELLOW:MUTED);card.addView(lamp,new LinearLayout.LayoutParams(dp(60),dp(60)));
         TextView state=text(e==null?"Статус невідомий":e.online?"Світло є":"Світла немає",30,e!=null&&e.online?YELLOW:WHITE,true);center(state);card.addView(state);
         TextView subtitle=text(e==null?"Перевірте підключення в налаштуваннях":(e.snapshot?"Перевірено: ":"З ")+date(e.time),14,MUTED,false);center(subtitle);add(card,subtitle,3);
-        voltageValue=text("— В",44,YELLOW,true);center(voltageValue);add(card,voltageValue,5);
+        LinearLayout voltageRow=horizontal();voltageRow.setGravity(Gravity.CENTER);voltageRow.addView(new View(this),new LinearLayout.LayoutParams(dp(44),dp(44)));
+        voltageValue=text("— В",44,YELLOW,true);center(voltageValue);voltageRow.addView(voltageValue,new LinearLayout.LayoutParams(-2,-2));
+        voltageRefresh=text("⟳",27,YELLOW,true);center(voltageRefresh);voltageRefresh.setContentDescription("Оновити напругу");voltageRow.addView(voltageRefresh,new LinearLayout.LayoutParams(dp(44),dp(44)));press(voltageRefresh,this::refreshVoltage);add(card,voltageRow,5);
         voltageLabel=text("Напруга в мережі",15,WHITE,false);center(voltageLabel);add(card,voltageLabel,0);updateVoltage();
         long now=System.currentTimeMillis(),start=start(0);long[] st=Store.stats(events(),start,now);LinearLayout row=horizontal();statTile(row,"Сьогодні без світла",st[2]==0?"—":st[0]==0?"0 хв":shortDuration(st[0]));statTile(row,"Відключень сьогодні",st[2]==0?"—":String.valueOf(st[1]));addWeighted(body,row,9,0.45f);outages.showHome(body);}
+    void refreshVoltage(){
+        if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)){Toast.makeText(this,"Спочатку увімкніть моніторинг розетки",Toast.LENGTH_SHORT).show();return;}
+        try{MonitorService.start(this);MonitorService.requestVoltage();updateVoltage();}catch(RuntimeException e){Toast.makeText(this,"Не вдалося запустити оновлення",Toast.LENGTH_SHORT).show();}
+    }
+    void stopVoltageAnimation(){if(voltageAnimation!=null){voltageAnimation.cancel();voltageAnimation=null;}if(voltageRefresh!=null)voltageRefresh.setRotation(0);}
     void updateVoltage(){
         if(voltageValue==null||voltageLabel==null)return;
         Store.Event e=MonitorService.visibleConnected?latest():null;
@@ -116,9 +123,13 @@ public class MainActivity extends Activity {
         int z=known?Voltage.zone(v,Voltage.low(this),Voltage.high(this)):0;
         voltageValue.setText(known?Voltage.format(v):"— В");
         voltageValue.setTextColor(!known?MUTED:z==0?0xff9ee8a5:0xffff7777);
-        long t=Store.prefs(this).getLong(Voltage.TIME,0);
-        String time=new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date(t));
-        voltageLabel.setText(known?(t>0?"Напруга · останні дані "+time:"Напруга · час виміру невідомий"):"Напруга в мережі · немає даних");
+        long t=Store.prefs(this).getLong(Voltage.RECEIVED,Store.prefs(this).getLong(Voltage.TIME,0));
+        String time=new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(t));
+        boolean pending=MonitorService.voltagePending();
+        if(voltageRefresh!=null){voltageRefresh.setEnabled(!pending);if(pending&&voltageAnimation==null){voltageAnimation=android.animation.ObjectAnimator.ofFloat(voltageRefresh,View.ROTATION,0f,360f);voltageAnimation.setDuration(900);voltageAnimation.setInterpolator(new android.view.animation.LinearInterpolator());voltageAnimation.setRepeatCount(android.animation.ValueAnimator.INFINITE);voltageAnimation.start();}else if(!pending)stopVoltageAnimation();}
+        String error=MonitorService.voltageResult;
+        boolean recentError=!error.isEmpty()&&SystemClock.elapsedRealtime()-MonitorService.voltageFinishedAt<8000L;
+        voltageLabel.setText(pending?"Оновлюємо напругу…":recentError?error:known?(t>0?"Дані отримано о "+time:"Напруга · час отримання невідомий"):"Напруга в мережі · немає даних");
     }
     void statTile(LinearLayout row,String label,String value){LinearLayout l=vertical();l.setGravity(Gravity.CENTER);l.setPadding(dp(7),dp(10),dp(7),dp(10));raised(l,false,false);TextView t=text(label,14,MUTED,true);center(t);l.addView(t);TextView v=text(value,25,YELLOW,true);center(v);add(l,v,4);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);row.addView(l,lp);}
     void eventTile(ArrayList<Store.Event>a,int i){Store.Event e=a.get(i);LinearLayout l=tile(body,false);l.addView(text(e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло",17,WHITE,true));
@@ -128,7 +139,12 @@ public class MainActivity extends Activity {
     void voltageEventTile(Voltage.Event e){LinearLayout l=tile(body,false);l.addView(text(Voltage.title(e.zone)+" · "+Voltage.format(e.volts),17,e.zone==0?0xff9ee8a5:0xffff7777,true));add(l,text(date(e.time)+(e.zone==0?"":" · поріг "+e.limit+" В"),13,MUTED,false),5);}
     void history(){ArrayList<Store.Event>a=events();ArrayList<Voltage.Event> v=Voltage.events(this);if(a.isEmpty()&&v.isEmpty()){LinearLayout l=tile(body,false);l.addView(text("Історія ще порожня",19,WHITE,true));add(l,text("Тут з’являться події світла та напруги.",14,MUTED,false),8);}int i=a.size()-1,j=v.size()-1;while(i>=0||j>=0){if(j<0||(i>=0&&a.get(i).time>=v.get(j).time))eventTile(a,i--);else voltageEventTile(v.get(j--));}}
     void voltageSettings(LinearLayout parent){
-        add(parent,text("Напруга в мережі",18,YELLOW,true),12);
+        add(parent,text("Інтервал оновлення напруги",15,WHITE,true),8);
+        TextView intervalChoice=button(Voltage.intervalLabel(Voltage.interval(this))+"  ▾",false,()->{});
+        press(intervalChoice,()->{int[] values=Voltage.INTERVALS;String[] names=new String[values.length];int checked=0;for(int i=0;i<values.length;i++){names[i]=Voltage.intervalLabel(values[i]);if(values[i]==Voltage.interval(this))checked=i;}
+            new AlertDialog.Builder(this).setTitle("Інтервал оновлення напруги").setSingleChoiceItems(names,checked,(dialog,which)->{Store.prefs(this).edit().putInt(Voltage.INTERVAL,values[which]).apply();intervalChoice.setText(names[which]+"  ▾");dialog.dismiss();}).setNegativeButton("Скасувати",null).show();});
+        add(parent,intervalChoice,5);
+        add(parent,text("MQTT оновлює показник незалежно від інтервалу. Часті запити можуть збільшити витрати батареї та навантаження на Tuya.",12,MUTED,false),5);
         Switch sw=new Switch(this);sw.setText("Сповіщення про напругу");sw.setTextSize(16);sw.setTextColor(WHITE);sw.setChecked(Store.prefs(this).getBoolean(Voltage.ENABLED,true));sw.setOnCheckedChangeListener((b,v)->{Store.prefs(this).edit().putBoolean(Voltage.ENABLED,v).remove(Voltage.ZONE).apply();});add(parent,sw,8);
         add(parent,button("Пороги: "+Voltage.low(this)+"–"+Voltage.high(this)+" В  ›",false,this::voltageThresholds),8);
         add(parent,text("Повідомлення при виході за поріг і поверненні в норму. Події записуються в історію.",12,MUTED,false),5);
@@ -191,7 +207,8 @@ public class MainActivity extends Activity {
         if(!TuyaClient.hasSession(this))add(d,button("Підключити Smart Life",true,tuya::login),12);
         else {add(d,button("Знайти мої розетки",true,tuya::devices),12);add(d,button(Store.prefs(this).getBoolean("monitor_enabled",false)?"Зупинити моніторинг":"Почати моніторинг",true,tuya::toggle),10);if(Store.prefs(this).getBoolean("monitor_enabled",false))add(d,button("Перевірити статус",false,()->{MonitorService.requestCheck();Toast.makeText(this,"Запит на перевірку",Toast.LENGTH_SHORT).show();}),10);add(d,button("Від’єднати Smart Life",false,tuya::disconnect),10);backupSettings(d);}
 add(d,text("Статус розетки — непряма ознака наявності світла. За відсутності зв’язку статистика може бути неповною.",12,MUTED,false),8);
-        LinearLayout notices=section("🔔  Сповіщення",0);toggle(notices,"Сповіщення","notify",true);toggle(notices,"Звук сповіщень","sound",true);toggle(notices,"Втрату та відновлення моніторингу","monitor_health_alerts",true);voltageSettings(notices);sounds.show(notices);add(notices,button("Дозволити сповіщення Android",false,this::permission),10);add(notices,button("Тестове сповіщення",true,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permission();return;}if(!Store.prefs(this).getBoolean("notify",true)){Toast.makeText(this,"Увімкніть сповіщення",Toast.LENGTH_SHORT).show();return;}PushService.notice(this,"СвітлячОК · Тест","Сповіщення працюють. Це тест, не відключення світла.");}),10);
+        LinearLayout notices=section("🔔  Сповіщення",0);toggle(notices,"Сповіщення","notify",true);toggle(notices,"Звук сповіщень","sound",true);toggle(notices,"Втрату та відновлення моніторингу","monitor_health_alerts",true);sounds.show(notices);add(notices,button("Дозволити сповіщення Android",false,this::permission),10);add(notices,button("Тестове сповіщення",true,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permission();return;}if(!Store.prefs(this).getBoolean("notify",true)){Toast.makeText(this,"Увімкніть сповіщення",Toast.LENGTH_SHORT).show();return;}PushService.notice(this,"СвітлячОК · Тест","Сповіщення працюють. Це тест, не відключення світла.");}),10);
+        LinearLayout voltageSection=section("⚡  Моніторинг напруги",3);voltageSettings(voltageSection);
         LinearLayout schedule=section("⚡  Графік відключень",2);outages.showSettings(schedule);
         LinearLayout bg=tile(body,false);add(bg,button("⚙  Фонова робота  ›",false,()->{backgroundPage=true;render();}),0);
         LinearLayout dg=tile(body,false);add(dg,button("◎  Діагностика  ›",false,()->{diagnosticsPage=true;render();}),0);
