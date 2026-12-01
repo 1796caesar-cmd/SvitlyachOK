@@ -79,12 +79,13 @@ final class TuyaClient {
     Object get(String path,JSONObject p) throws Exception {return request("GET",path,p,null);}
     Object post(String path,JSONObject b) throws Exception {return request("POST",path,null,b);}
     JSONArray devices() throws Exception {JSONArray result=new JSONArray(),homes=(JSONArray)get("/v1.0/m/life/users/homes",null);Set<String> ids=new HashSet<>();for(int i=0;i<homes.length();i++){JSONObject home=homes.getJSONObject(i);String owner=home.getString("ownerId");JSONArray a=(JSONArray)get("/v1.0/m/life/ha/home/devices",new JSONObject().put("homeId",owner));for(int j=0;j<a.length();j++){JSONObject d=a.getJSONObject(j);String id=d.getString("id");if(ids.add(id))result.put(new JSONObject().put("id",id).put("name",d.optString("name",id)).put("owner",owner).put("online",d.opt("online")).put("category",d.optString("category")));}}return result;}
-    Boolean online(String id,String owner) throws Exception {
+    JSONObject deviceSnapshot(String id,String owner) throws Exception {
         // Use the same home-device endpoint as the device picker; the detail endpoint can disagree.
         if(owner==null||owner.isEmpty())throw new IOException("Виберіть розетку повторно");
         JSONArray a=(JSONArray)get("/v1.0/m/life/ha/home/devices",new JSONObject().put("homeId",owner));
-        for(int i=0;i<a.length();i++){JSONObject d=a.getJSONObject(i);if(id.equals(d.optString("id"))){if(d.opt("online") instanceof Boolean)return d.getBoolean("online");throw new IOException("Tuya не повернула статус розетки");}}
+        for(int i=0;i<a.length();i++){JSONObject d=a.getJSONObject(i);if(id.equals(d.optString("id"))){if(d.opt("online") instanceof Boolean)return d;throw new IOException("Tuya не повернула статус розетки");}}
         throw new IOException("Розетку не знайдено у вибраному домі");
     }
+    Boolean online(String id,String owner) throws Exception {return deviceSnapshot(id,owner).getBoolean("online");}
     JSONObject mqtt() throws Exception {return (JSONObject)post("/v1.0/m/life/ha/access/config",new JSONObject().put("linkId","svitlyachok.android."+UUID.randomUUID()));}
 }

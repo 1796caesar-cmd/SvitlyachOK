@@ -8,11 +8,11 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 
 final class PushService {
-    static final int ON=0,OFF=1,SCHEDULE=4,LOST=5,RESTORED=6;
-    static final String[] TITLES={"Світло з’явилося","Світло зникло",null,null,"Зміна графіка / попередження","Втрата моніторингу","Відновлення моніторингу"};
-    static final int[] RAW={R.raw.modern_on,R.raw.modern_off,0,0,R.raw.modern_schedule,R.raw.modern_lost,R.raw.modern_restored};
+    static final int ON=0,OFF=1,SCHEDULE=4,LOST=5,RESTORED=6,VOLTAGE=7;
+    static final String[] TITLES={"Світло з’явилося","Світло зникло",null,null,"Зміна графіка / попередження","Втрата моніторингу","Відновлення моніторингу","Напруга в мережі"};
+    static final int[] RAW={R.raw.modern_on,R.raw.modern_off,0,0,R.raw.modern_schedule,R.raw.modern_lost,R.raw.modern_restored,R.raw.modern_schedule};
     // Keep the original event IDs so existing sound selections and channels survive updates.
-    static final int[] ACTIVE_TYPES={ON,OFF,SCHEDULE,LOST,RESTORED};
+    static final int[] ACTIVE_TYPES={ON,OFF,SCHEDULE,LOST,RESTORED,VOLTAGE};
     private PushService() {}
     static void clearRetiredIntegration(Context c){
         // The removed module used a separate preference file and a dedicated encryption key.
