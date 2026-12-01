@@ -8,7 +8,7 @@ import java.util.*;
 import java.text.SimpleDateFormat;
 final class TimelinePanel {
     static final String KEY="timeline_coverage";
-    static final int ON=0xffffd324,OFF=0xff071a31,UNKNOWN=0xff64748b,FUTURE=0xff32465d,TENTATIVE=0xffe39b45;
+    static final int ON=0xffffd324,OFF=0xff071a31,UNKNOWN=0xff64748b,FUTURE=0xffd1d5db,TENTATIVE=0xffe39b45;
     static final class Mark {long t;boolean live;Mark(long t,boolean live){this.t=t;this.live=live;}}
     static ArrayList<Mark> marks(Context c){ArrayList<Mark> r=new ArrayList<>();try{JSONArray a=new JSONArray(Store.prefs(c).getString(KEY,"[]"));for(int i=0;i<a.length();i++){JSONObject o=a.getJSONObject(i);r.add(new Mark(o.getLong("t"),o.getBoolean("live")));}}catch(Exception ignored){}return r;}
     static synchronized void begin(Context c){ArrayList<Mark> a=marks(c);long last=Store.prefs(c).getLong("timeline_heartbeat",0);if(!a.isEmpty()&&a.get(a.size()-1).live&&last>0){writeMark(c,a,false,Math.max(a.get(a.size()-1).t,Math.min(last,System.currentTimeMillis())));}coverage(c,false);}
@@ -18,19 +18,100 @@ final class TimelinePanel {
     static void writeMark(Context c,ArrayList<Mark> a,boolean live,long now){a.add(new Mark(now,live));JSONArray arr=new JSONArray();for(Mark m:a)try{arr.put(new JSONObject().put("t",m.t).put("live",m.live));}catch(Exception ignored){}Store.prefs(c).edit().putString(KEY,arr.toString()).apply();}
     static final class Segment {long from,to;int color;Segment(long f,long t,int c){from=f;to=t;color=c;}}
     static ArrayList<Segment> segments(List<Store.Event> e,List<Mark> m,long start,long end,long now){TreeSet<Long> points=new TreeSet<>();points.add(start);points.add(end);if(now>start&&now<end)points.add(now);for(Store.Event v:e)if(v.time>start&&v.time<end)points.add(v.time);for(Mark v:m)if(v.t>start&&v.t<end)points.add(v.t);ArrayList<Segment> r=new ArrayList<>();Long from=null;int ei=0,mi=0;Boolean online=null,live=null;for(long to:points){if(from!=null){while(ei<e.size()&&e.get(ei).time<=from)online=e.get(ei++).online;while(mi<m.size()&&m.get(mi).t<=from)live=m.get(mi++).live;int color=from>=now?FUTURE:online==null||Boolean.FALSE.equals(live)?UNKNOWN:online?ON:OFF;Segment prev=r.isEmpty()?null:r.get(r.size()-1);if(prev!=null&&prev.color==color)prev.to=to;else r.add(new Segment(from,to,color));}from=to;}return r;}
+    // Presentation only: preserve all recorded coverage and measured totals.
+    static final long SHORT_GAP=5*60*1000L;
+    static ArrayList<Segment> displaySegments(List<Store.Event> events,List<Mark> marks,long start,long end,long now){
+        ArrayList<Segment> raw=segments(events,marks,start-SHORT_GAP,end+SHORT_GAP,now);
+        ArrayList<Segment> result=new ArrayList<>();
+        for(int i=0;i<raw.size();i++){
+            Segment v=raw.get(i);long f=Math.max(start,v.from),t=Math.min(end,v.to);if(t<=f)continue;
+            int color=v.color;
+            // Infer only a short gap bracketed by identical observed states; never invent a change.
+            if(color==UNKNOWN&&v.to-v.from<=SHORT_GAP&&i>0&&i+1<raw.size()){
+                int before=raw.get(i-1).color,after=raw.get(i+1).color;
+                if((before==ON||before==OFF)&&before==after)color=before;
+            }
+            Segment prev=result.isEmpty()?null:result.get(result.size()-1);
+            if(prev!=null&&prev.color==color&&prev.to==f)prev.to=t;else result.add(new Segment(f,t,color));
+        }
+        return result;
+    }
+    static final class Zoom {
+        double scale=1,offset=0;
+        void reset(){scale=1;offset=0;}
+        void clamp(){scale=Math.max(1,Math.min(24,scale));offset=Math.max(0,Math.min(1-1/scale,offset));}
+        void zoom(double factor,double focus){double anchor=offset+focus/scale;scale=Math.max(1,Math.min(24,scale*factor));offset=anchor-focus/scale;clamp();}
+        void pan(double fraction){offset-=fraction/scale;clamp();}
+    }
     static Calendar cal(long t){Calendar c=Calendar.getInstance(TimeZone.getTimeZone("Europe/Kyiv"));c.setTimeInMillis(t);return c;}
     static long dayStart(long t){Calendar c=cal(t);c.set(Calendar.HOUR_OF_DAY,0);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);c.set(Calendar.MILLISECOND,0);return c.getTimeInMillis();}
     static long plus(long t,int days){Calendar c=cal(t);c.add(Calendar.DATE,days);return c.getTimeInMillis();}
     static String fmt(long t,String pattern){SimpleDateFormat f=new SimpleDateFormat(pattern,new Locale("uk","UA"));f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));return f.format(new Date(t));}
     static String dur(long t){return t==0?"0 хв":MainActivity.shortDuration(t);}
-    static void show(MainActivity a){long now=System.currentTimeMillis(),today=dayStart(now);LinearLayout selector=a.horizontal();String[] labels={"День","Тиждень","Місяць"};for(int i=0;i<3;i++){final int j=i;TextView b=a.button(labels[i],a.period==i,()->{a.period=j;a.statOffset=0;a.render();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);selector.addView(b,lp);}a.add(a.body,selector,7);
+    static void show(MainActivity a){long now=System.currentTimeMillis(),today=dayStart(now);LinearLayout selector=a.horizontal();String[] labels={"День","Тиждень","Місяць"};for(int i=0;i<3;i++){final int j=i;TextView b=a.button(labels[i],a.period==i,()->{a.period=j;a.statOffset=0;a.timelineZoom.reset();a.render();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);selector.addView(b,lp);}a.add(a.body,selector,7);
         Calendar c=cal(today);if(a.period==0)c.add(Calendar.DATE,a.statOffset);else if(a.period==1){c.add(Calendar.DATE,-(c.get(Calendar.DAY_OF_WEEK)+5)%7);c.add(Calendar.DATE,a.statOffset*7);}else{c.set(Calendar.DAY_OF_MONTH,1);c.add(Calendar.MONTH,a.statOffset);}long first=c.getTimeInMillis();int count=a.period==0?1:a.period==1?7:c.getActualMaximum(Calendar.DAY_OF_MONTH);long last=plus(first,count-1);
-        LinearLayout nav=a.horizontal();nav.addView(a.button("‹",false,()->{a.statOffset--;a.render();}),new LinearLayout.LayoutParams(a.dp(48),-2));TextView title=a.text(a.period==0?fmt(first,"dd MMMM yyyy"):fmt(first,"dd.MM")+" – "+fmt(last,"dd.MM.yyyy"),16,a.WHITE,true);a.center(title);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView next=a.button("›",false,()->{if(a.statOffset<0){a.statOffset++;a.render();}});next.setEnabled(a.statOffset<0);next.setAlpha(a.statOffset<0?1f:.4f);nav.addView(next,new LinearLayout.LayoutParams(a.dp(48),-2));a.add(a.body,nav,8);
-        ArrayList<Store.Event> events=Store.events(a);ArrayList<Mark> marks=marks(a);LinearLayout card=a.tile(a.body,false);a.add(card,a.text("Фактичне електропостачання",18,a.WHITE,true),0);a.add(card,a.text("Жовтий — є · темний — немає\nСірий — невідомо · синьо-сірий — майбутній час\nПомаранчевий — можливе відключення за графіком",12,a.MUTED,false),5);
+        LinearLayout nav=a.horizontal();nav.addView(a.button("‹",false,()->{a.statOffset--;a.timelineZoom.reset();a.render();}),new LinearLayout.LayoutParams(a.dp(48),-2));TextView title=a.text(a.period==0?fmt(first,"dd MMMM yyyy"):fmt(first,"dd.MM")+" – "+fmt(last,"dd.MM.yyyy"),16,a.WHITE,true);a.center(title);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView next=a.button("›",false,()->{if(a.statOffset<0){a.statOffset++;a.timelineZoom.reset();a.render();}});next.setEnabled(a.statOffset<0);next.setAlpha(a.statOffset<0?1f:.4f);nav.addView(next,new LinearLayout.LayoutParams(a.dp(48),-2));a.add(a.body,nav,8);
+        ArrayList<Store.Event> events=Store.events(a);ArrayList<Mark> marks=marks(a);LinearLayout card=a.tile(a.body,false);a.add(card,a.text("Фактичне електропостачання",18,a.WHITE,true),0);a.add(card,a.text("Жовтий — є світло · темний — немає світла\nСвітло-сірий — майб. час",12,a.MUTED,false),5);
+        a.add(card,a.text("Два пальці — масштаб · подвійний дотик — скинути",12,a.MUTED,false),4);
+        ArrayList<Bar> bars=new ArrayList<>();
         long on=0,off=0,unknown=0,longest=0;int outages=0;ArrayList<Segment> daily=null;
-        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=segments(events,marks,day,end,now);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}for(Store.Event event:events)if(!event.online&&event.time>=day&&event.time<Math.min(end,now))outages++;TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+dur(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);a.add(card,new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0),2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,ss,day,end,now,a.period==0);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.render();});}else daily=ss;}
-        LinearLayout totals=a.tile(a.body,false);totals.addView(a.text("Світло було: "+dur(on),19,a.YELLOW,true));a.add(totals,a.text("Світла не було: "+dur(off),19,a.WHITE,true),7);a.add(totals,a.text("Відключень за подіями: "+outages+" · невідомо: "+dur(unknown),13,a.MUTED,false),6);if(daily!=null){LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;for(Segment v:daily)if(v.color==OFF){any=true;a.add(list,a.text(fmt(v.from,"HH:mm")+" – "+(v.to==plus(first,1)?"24:00":fmt(v.to,"HH:mm"))+"   ·   "+dur(v.to-v.from),16,a.YELLOW,true),7);}if(!any)a.add(list,a.text("Немає зафіксованих відключень",14,a.MUTED,false),6);a.add(list,a.text("Найдовший відомий інтервал: "+dur(longest),14,a.WHITE,false),7);}
-        a.add(a.body,a.text("План — останній збережений графік для вибраної підчерги; старі плани без запису невідомі. Історичні дані до попереднього оновлення відновлено за подіями: перерви зв’язку раніше не записувались. Час за статусом розетки може відрізнятись від фактичного.",12,a.MUTED,false),10);
+        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=segments(events,marks,day,end,now);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}for(Store.Event event:events)if(!event.online&&event.time>=day&&event.time<Math.min(end,now))outages++;TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+dur(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);Bar planBar=new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0,bars);bars.add(planBar);a.add(card,planBar,2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,displaySegments(events,marks,day,end,now),day,end,now,a.period==0,bars);bars.add(bar);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.timelineZoom.reset();a.render();});}else daily=ss;}
+        LinearLayout totals=a.tile(a.body,false);totals.addView(a.text("Світло було: "+dur(on),19,a.YELLOW,true));a.add(totals,a.text("Світла не було: "+dur(off),19,a.WHITE,true),7);a.add(totals,a.text("Відключень за подіями: "+outages,13,a.MUTED,false),6);if(unknown>0)a.add(totals,a.text("Без підтверджених даних: "+dur(unknown)+" (не входить у підсумки)",12,a.MUTED,false),4);if(daily!=null){LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;for(Segment v:daily)if(v.color==OFF){any=true;a.add(list,a.text(fmt(v.from,"HH:mm")+" – "+(v.to==plus(first,1)?"24:00":fmt(v.to,"HH:mm"))+"   ·   "+dur(v.to-v.from),16,a.YELLOW,true),7);}if(!any)a.add(list,a.text("Немає зафіксованих відключень",14,a.MUTED,false),6);a.add(list,a.text("Найдовший відомий інтервал: "+dur(longest),14,a.WHITE,false),7);}
+        a.add(a.body,a.text("План — останній збережений графік; темний колір включає можливі відключення за графіком. Порожня ділянка — немає даних. Короткі розриви до 5 хв між однаковими статусами згладжено лише на смужці; підсумки та історія не змінені. Час за статусом розетки може відрізнятись від фактичного.",12,a.MUTED,false),10);
     }
-    static class Bar extends View {MainActivity a;List<Segment> ss;long first,last,now;boolean detail;Paint p=new Paint(3);Bar(MainActivity a,List<Segment>s,long f,long l,long n,boolean d){super(a);this.a=a;ss=s;first=f;last=l;now=n;detail=d;setContentDescription("Хронологічна шкала електропостачання");}protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(detail?75:48));}protected void onDraw(Canvas c){float left=a.dp(4),width=getWidth()-2*left,top=a.dp(5),bottom=a.dp(detail?43:25);for(Segment s:ss){p.setColor(s.color);c.drawRect(left+width*(s.from-first)/(last-first),top,left+width*(s.to-first)/(last-first),bottom,p);}p.setTextSize(a.dp(10));int step=detail?3:6;for(int h=0;h<=24;h+=step){float x=left+width*h/24f;p.setColor(0xffa9c9e8);c.drawLine(x,top,x,bottom+a.dp(3),p);p.setTextAlign(h==0?Paint.Align.LEFT:h==24?Paint.Align.RIGHT:Paint.Align.CENTER);c.drawText(String.format(Locale.ROOT,"%02d:00",h),x,bottom+a.dp(14),p);}if(now>=first&&now<last){p.setColor(Color.WHITE);p.setStrokeWidth(a.dp(2));float x=left+width*(now-first)/(last-first);c.drawLine(x,0,x,bottom,p);p.setStrokeWidth(1);}}}
+    static class Bar extends View {
+        final MainActivity a;final List<Segment> ss;final List<Bar> peers;final long first,last,now;final boolean detail;
+        final Paint p=new Paint(3);final Zoom zoom;final ScaleGestureDetector pinch;final GestureDetector gestures;
+        float downX,downY,lastX,lastFocus;boolean multi,dragging;final int slop;
+        Bar(MainActivity a,List<Segment>s,long f,long l,long n,boolean d,List<Bar> peers){
+            super(a);this.a=a;ss=s;first=f;last=l;now=n;detail=d;this.peers=peers;zoom=a.timelineZoom;
+            slop=ViewConfiguration.get(a).getScaledTouchSlop();
+            setContentDescription("Хронологічна шкала електропостачання. Два пальці для масштабу, подвійний дотик для скидання");
+            pinch=new ScaleGestureDetector(a,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+                @Override public boolean onScaleBegin(ScaleGestureDetector d){lastFocus=d.getFocusX();return true;}
+                @Override public boolean onScale(ScaleGestureDetector d){float w=plotWidth();zoom.pan((d.getFocusX()-lastFocus)/w);zoom.zoom(d.getScaleFactor(),Math.max(0,Math.min(1,(d.getFocusX()-left())/w)));lastFocus=d.getFocusX();redraw();return true;}
+            });pinch.setQuickScaleEnabled(false);
+            gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
+                @Override public boolean onDown(MotionEvent e){return true;}
+                @Override public boolean onSingleTapConfirmed(MotionEvent e){if(isAttachedToWindow()&&!multi&&!dragging&&zoom.scale<=1.0001)return performClick();return false;}
+                @Override public boolean onDoubleTap(MotionEvent e){zoom.reset();redraw();return true;}
+            });gestures.setIsLongpressEnabled(false);
+        }
+        float left(){return a.dp(4);}float plotWidth(){return Math.max(1,getWidth()-2*left());}
+        void redraw(){for(Bar b:peers)b.invalidate();}
+        float x(long t){return left()+(float)(((t-first)/(double)(last-first)-zoom.offset)*zoom.scale*plotWidth());}
+        @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(detail?75:48));}
+        @Override protected void onDraw(Canvas c){
+            float left=left(),width=plotWidth(),right=left+width,top=a.dp(5),bottom=a.dp(detail?43:25);
+            c.save();c.clipRect(left,top,right,bottom);
+            for(Segment s:ss){if(s.color==UNKNOWN)continue;float from=x(s.from),to=x(s.to);if(to<=left||from>=right)continue;p.setColor(s.color==TENTATIVE?OFF:s.color);c.drawRect(from,top,to,bottom,p);}
+            c.restore();
+            p.setTextSize(a.dp(10));p.setStrokeWidth(1);p.setColor(0xffa9c9e8);
+            double visibleMinutes=(last-first)/60000.0/zoom.scale;
+            int step=detail?180:360;
+            if(zoom.scale>1.0001){double desired=visibleMinutes/Math.max(2,width/a.dp(51));int[] choices={5,10,15,30,60,120,180,360,720};step=720;for(int choice:choices)if(choice>=desired){step=choice;break;}}
+            float lastLabelRight=-1;
+            for(long t=first;t<=last;t+=step*60000L){
+                float pos=x(t);if(pos<left-.5f||pos>right+.5f)continue;pos=Math.max(left,Math.min(right,pos));
+                String label=t==last?"24:00":fmt(t,"HH:mm");
+                c.drawLine(pos,top,pos,bottom+a.dp(3),p);
+                float tw=p.measureText(label),lx=Math.max(left,Math.min(right-tw,pos-tw/2));
+                if(lx>=lastLabelRight+a.dp(3)){p.setTextAlign(Paint.Align.LEFT);c.drawText(label,lx,bottom+a.dp(14),p);lastLabelRight=lx+tw;}
+            }
+            // A 23/25-hour day need not end on the regular tick grid.
+            if((last-first)%(step*60000L)!=0&&x(last)>=left&&x(last)<=right+.5f){float pos=Math.min(right,x(last));c.drawLine(pos,top,pos,bottom+a.dp(3),p);float tw=p.measureText("24:00");if(pos-tw>=lastLabelRight+a.dp(3)){p.setTextAlign(Paint.Align.LEFT);c.drawText("24:00",pos-tw,bottom+a.dp(14),p);}}
+            if(now>=first&&now<last&&x(now)>=left&&x(now)<=right){p.setColor(Color.WHITE);p.setStrokeWidth(a.dp(2));c.drawLine(x(now),0,x(now),bottom,p);p.setStrokeWidth(1);}
+        }
+        @Override public boolean onTouchEvent(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){downX=lastX=e.getX();downY=e.getY();multi=dragging=false;a.timelineGesture=true;}
+            if(action==MotionEvent.ACTION_POINTER_DOWN){multi=true;getParent().requestDisallowInterceptTouchEvent(true);}
+            pinch.onTouchEvent(e);
+            if(!multi)gestures.onTouchEvent(e);else if(action==MotionEvent.ACTION_POINTER_DOWN){MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);gestures.onTouchEvent(cancel);cancel.recycle();}
+            if(action==MotionEvent.ACTION_MOVE&&!multi&&zoom.scale>1.0001){float dx=e.getX()-downX,dy=e.getY()-downY;if(!dragging&&Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)){dragging=true;getParent().requestDisallowInterceptTouchEvent(true);lastX=downX;}if(dragging){zoom.pan((e.getX()-lastX)/plotWidth());lastX=e.getX();redraw();}}
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){getParent().requestDisallowInterceptTouchEvent(false);a.finishTimelineGesture();}
+            return true;
+        }
+        @Override public boolean performClick(){return super.performClick();}
+    }
 }
