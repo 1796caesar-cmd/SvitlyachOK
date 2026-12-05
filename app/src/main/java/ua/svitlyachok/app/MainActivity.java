@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
     final int BG=0xff06172d, BLUE=0xff0b416e, DARK=0xff092443, EDGE=0xff317db3, YELLOW=0xffffd324, WHITE=0xfff5f9ff, MUTED=0xffa9c9e8;
     LinearLayout root, body; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування"}; final String[] icons={"⌂","▤","▥","⚙"};
-    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (Voltage.HISTORY.equals(k)&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2))))h.post(this::render);};
+    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (Voltage.HISTORY.equals(k)&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||diagnosticsPage))||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
     long lastStatMinute=-1;
     final TimelinePanel.Zoom timelineZoom=new TimelinePanel.Zoom();
     boolean timelineGesture=false,timelineRenderPending=false;
@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     static String duration(long ms){long m=Math.max(0,ms)/60000;return (m/60)+" год "+(m%60)+" хв";}
     static String shortDuration(long ms){long m=Math.max(0,ms)/60000;return m==0?"менше 1 хв":m<60?m+" хв":(m/60)+" год"+(m%60==0?"":" "+(m%60)+" хв");}
     static String clock(long ms){long s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
+    String diagnosticDate(long t){return new SimpleDateFormat("dd.MM.yyyy · HH:mm:ss",new Locale("uk","UA")).format(new Date(t));}
     String date(long t){return new SimpleDateFormat("dd.MM.yyyy · HH:mm",new Locale("uk","UA")).format(new Date(t));}
     LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);l.setClipChildren(false);l.setClipToPadding(false);return l;}
     LinearLayout horizontal(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);l.setClipChildren(false);l.setClipToPadding(false);l.setGravity(Gravity.CENTER_VERTICAL);return l;}
@@ -165,10 +166,18 @@ public class MainActivity extends Activity {
         LinearLayout l=tile(body,false); l.addView(text("З’єднання та дозволи",20,YELLOW,true));
         SharedPreferences p=Store.prefs(this);
         diag(l,"MQTT",MonitorService.connected?"Активне":p.getBoolean("monitor_enabled",false)?"Немає підтвердженого зв’язку":"Вимкнено",MonitorService.connected);
-        diag(l,"Smart Life",TuyaClient.hasSession(this)?"Сесія збережена":"Не підключено",TuyaClient.hasSession(this));
+        long mqttOk=p.getLong(MonitorService.MQTT_OK,0),mqttRetry=p.getLong(MonitorService.MQTT_RETRY,0);
+        if(mqttOk>0)add(l,text("Останнє підключення / подія MQTT: "+diagnosticDate(mqttOk),12,MUTED,false),4);
+        if(mqttRetry>0)add(l,text("Повтор MQTT: "+diagnosticDate(mqttRetry),12,MUTED,false),3);
+        String restError=p.getString(MonitorService.REST_ERROR,"");long restOk=p.getLong(MonitorService.REST_OK,0),restRetry=p.getLong(MonitorService.REST_RETRY,0);
+        boolean session=TuyaClient.hasSession(this),monitor=p.getBoolean("monitor_enabled",false);
+        diag(l,"Smart Life",!session?"Не підключено":!monitor?"Сесія збережена · моніторинг вимкнено":!restError.isEmpty()?"Помилка запиту":restOk>0?"Останній запит успішний":"Очікуємо перевірку",session&&restError.isEmpty()&&restOk>0);
+        if(restOk>0)add(l,text("Останній успішний запит: "+diagnosticDate(restOk),12,MUTED,false),4);
+        if(monitor&&!restError.isEmpty())add(l,text(restError,12,MUTED,false),3);
+        if(restRetry>0)add(l,text("Повтор Smart Life: "+diagnosticDate(restRetry),12,MUTED,false),3);
         add(l,text(p.getString("monitor_status","Моніторинг не запущено"),12,MUTED,false),4);
         diag(l,"Графік",p.getBoolean(ScheduleJob.ENABLED,false)?"Фонове оновлення увімкнено":"Фонове оновлення вимкнено",p.getBoolean(ScheduleJob.ENABLED,false));
-        long f=p.getLong("outage_cache_fetched",0);if(f>0)add(l,text("Графік отримано: "+date(f),12,MUTED,false),4);add(l,text(p.getString(ScheduleJob.ERROR,""),12,MUTED,false),3);
+        long f=p.getLong("outage_cache_fetched",0);if(f>0)add(l,text("Графік отримано: "+date(f),12,MUTED,false),4);add(l,text(p.getString(ScheduleJob.ERROR,""),12,MUTED,false),3);long scheduleRetry=p.getLong(ScheduleJob.RETRY_AT,0);if(scheduleRetry>0)add(l,text("Повтор графіка: "+diagnosticDate(scheduleRetry),12,MUTED,false),3);
         boolean notifications=getSystemService(NotificationManager.class).areNotificationsEnabled();diag(l,"Сповіщення Android",notifications?"Дозволено":"Заборонено",notifications);
         boolean battery=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());diag(l,"Оптимізація батареї",battery?"Виняток дозволено":"Оптимізація діє",battery);
         add(body,button("Оновити діагностику",true,this::render),12);

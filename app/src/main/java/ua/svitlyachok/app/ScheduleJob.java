@@ -28,14 +28,75 @@ public class ScheduleJob extends JobService {
         if(PushService.notice(c,PushService.SCHEDULE,"Опубліковано графік на завтра",body))
             p.edit().putString(key,date).apply();
     }
-    private volatile boolean cancelled;
+    static final String RETRY_AT="outage_retry_at";
+    private static final int RETRY_ID=1905;
+    private static final long RETRY_MS=60000L;
+    private static final Object jobLock=new Object();
+    private static long queuedDue;
+    private static final java.util.concurrent.atomic.AtomicBoolean fetching=new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean recoveryRequested=new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.ConcurrentHashMap<Integer,java.util.concurrent.atomic.AtomicBoolean> runs=new java.util.concurrent.ConcurrentHashMap<>();
     static int interval(Context c){int n=Store.prefs(c).getInt(INTERVAL,15);return n==30||n==60?n:15;}
-    static void sync(Context c){SharedPreferences p=Store.prefs(c);JobScheduler js=c.getSystemService(JobScheduler.class);if(!p.getBoolean(ENABLED,false)||!OutageSchedule.valid(p.getString("outage_group",""))){js.cancel(ID);reminder(c);return;}JobInfo existing=js.getPendingJob(ID);long ms=interval(c)*60000L;if(existing==null||existing.getIntervalMillis()!=ms){try{int result=js.schedule(new JobInfo.Builder(ID,new ComponentName(c,ScheduleJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(ms).build());if(result!=JobScheduler.RESULT_SUCCESS)p.edit().putString(ERROR,"Android не запланував оновлення графіка").apply();}catch(RuntimeException e){p.edit().putString(ERROR,"Android не дозволив фонове оновлення графіка").apply();}}reminder(c);}
-    @Override public boolean onStartJob(JobParameters params){cancelled=false;String group=Store.prefs(this).getString("outage_group","");new Thread(()->{try{if(!cancelled&&Store.prefs(this).getBoolean(ENABLED,false)&&OutageSchedule.valid(group)){String raw=OutageSchedule.download();if(!cancelled&&Store.prefs(this).getBoolean(ENABLED,false))accept(this,group,raw);}}catch(Exception e){if(!cancelled)Store.prefs(this).edit().putString(ERROR,"Не вдалося оновити графік у фоні").apply();}finally{if(!cancelled)jobFinished(params,false);}},"schedule-background").start();return true;}
-    @Override public boolean onStopJob(JobParameters p){cancelled=true;return true;}
+    private static boolean enabled(Context c){SharedPreferences p=Store.prefs(c);return p.getBoolean(ENABLED,false)&&OutageSchedule.valid(p.getString("outage_group",""));}
+    private static long nextDue(Context c){SharedPreferences p=Store.prefs(c);long retry=p.getLong(RETRY_AT,0);if(retry>0)return retry;return p.getLong("outage_cache_fetched",0)+interval(c)*60000L;}
+    private static void queueRetry(Context c,long delay,boolean replace){
+        if(!enabled(c))return;
+        synchronized(jobLock){
+            JobScheduler js=c.getSystemService(JobScheduler.class);long due=System.currentTimeMillis()+delay;
+            if(!replace&&js.getPendingJob(RETRY_ID)!=null&&(queuedDue==0||queuedDue<=due+1000))return;
+            try{if(js.schedule(new JobInfo.Builder(RETRY_ID,new ComponentName(c,ScheduleJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setMinimumLatency(Math.max(0,delay)).build())==JobScheduler.RESULT_SUCCESS)queuedDue=due;}catch(RuntimeException ignored){}
+        }
+    }
+    static void sync(Context c){
+        SharedPreferences p=Store.prefs(c);JobScheduler js=c.getSystemService(JobScheduler.class);
+        if(!enabled(c)){js.cancel(ID);js.cancel(RETRY_ID);p.edit().remove(RETRY_AT).apply();recoveryRequested.set(false);reminder(c);return;}
+        JobInfo existing=js.getPendingJob(ID);long ms=interval(c)*60000L;
+        if(existing==null||existing.getIntervalMillis()!=ms){try{int result=js.schedule(new JobInfo.Builder(ID,new ComponentName(c,ScheduleJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).setPeriodic(ms).build());if(result!=JobScheduler.RESULT_SUCCESS)p.edit().putString(ERROR,"Android не запланував оновлення графіка").apply();}catch(RuntimeException e){p.edit().putString(ERROR,"Android не дозволив фонове оновлення графіка").apply();}}
+        long now=System.currentTimeMillis(),due=nextDue(c);queueRetry(c,Math.max(0,due-now),false);
+        reminder(c);
+    }
+    private static String reason(Exception e){String message=e.getMessage();return message==null?e.getClass().getSimpleName():message.replaceAll("https?://\\S+","[адреса]");}
+    static void failed(Context c,String group,String message){
+        SharedPreferences p=Store.prefs(c);if(!enabled(c)||!group.equals(p.getString("outage_group","")))return;
+        p.edit().putString(ERROR,message).putLong(RETRY_AT,System.currentTimeMillis()+RETRY_MS).apply();
+    }
+    static void manualFailed(Context c,String group,String message){failed(c,group,message);if(enabled(c)&&Store.prefs(c).getLong(RETRY_AT,0)>0)queueRetry(c,RETRY_MS,false);}
+    private static void refresh(Context c,java.util.function.BooleanSupplier cancelled){
+        if(!enabled(c)||cancelled.getAsBoolean()||!fetching.compareAndSet(false,true))return;
+        try{
+            boolean force=recoveryRequested.getAndSet(false);
+            if(!force&&System.currentTimeMillis()<nextDue(c))return;
+            String group=Store.prefs(c).getString("outage_group","");long started=System.currentTimeMillis();
+            try{String raw=OutageSchedule.download();OutageSchedule.parse(raw,group,System.currentTimeMillis());synchronized(ScheduleJob.class){if(!cancelled.getAsBoolean()&&enabled(c)&&Store.prefs(c).getLong("outage_cache_fetched",0)<=started)accept(c,group,raw);}}
+            catch(Exception e){synchronized(ScheduleJob.class){if(!cancelled.getAsBoolean()&&Store.prefs(c).getLong("outage_cache_fetched",0)<=started)failed(c,group,"Не вдалося оновити графік: "+reason(e));}}
+        }finally{fetching.set(false);}
+    }
+    // While the user-enabled foreground monitor is running, do not wait for Android's
+    // inexact periodic JobScheduler window. Keep JobScheduler as a process/Doze fallback.
+    static void refreshFromMonitor(Context c,boolean recovered){
+        if(!enabled(c))return;
+        if(recovered)recoveryRequested.set(true);
+        refresh(c,()->Thread.currentThread().isInterrupted());
+        if(!fetching.get()){long due=nextDue(c);queueRetry(c,Math.max(1000,due-System.currentTimeMillis()),false);}
+    }
+    @Override public boolean onStartJob(JobParameters params){
+        java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean();
+        runs.put(params.getJobId(),cancelled);
+        new Thread(()->{
+            try{refresh(this,cancelled::get);}finally{
+                new android.os.Handler(getMainLooper()).post(()->{
+                    if(!runs.remove(params.getJobId(),cancelled)||cancelled.get())return;
+                    jobFinished(params,false);
+                    long due=nextDue(this);
+                    queueRetry(this,Math.max(1000,due-System.currentTimeMillis()),params.getJobId()==RETRY_ID);
+                });
+            }
+        },"schedule-background").start();return true;
+    }
+    @Override public boolean onStopJob(JobParameters p){java.util.concurrent.atomic.AtomicBoolean cancelled=runs.remove(p.getJobId());if(cancelled!=null)cancelled.set(true);return enabled(this);}
     static String signature(List<OutageSchedule.Window> list){StringBuilder b=new StringBuilder();for(OutageSchedule.Window w:list)b.append(w.from).append('-').append(w.to).append(w.tentative?'?':'!').append(';');return b.toString();}
     static String describe(List<OutageSchedule.Window> list){if(list.isEmpty())return "Відключень немає";ArrayList<String> x=new ArrayList<>();for(OutageSchedule.Window w:list)x.add(OutageSchedule.clock(w.from)+"–"+OutageSchedule.clock(w.to)+(w.tentative?" (?)":""));return android.text.TextUtils.join(", ",x);}
-    static synchronized void accept(Context c,String group,String raw){SharedPreferences p=Store.prefs(c);if(!group.equals(p.getString("outage_group","")))return;long now=System.currentTimeMillis();try{List<OutageSchedule.Window> fresh=OutageSchedule.parse(raw,group,now);List<OutageSchedule.Window> old=null;if(group.equals(p.getString("outage_cache_group","")))try{old=OutageSchedule.parse(p.getString("outage_cache_json",""),group,now);}catch(Exception ignored){}long previousFetched=p.getLong("outage_cache_fetched",0L);if(previousFetched>0&&group.equals(p.getString("outage_cache_group","")))PlanArchive.save(c,group,p.getString("outage_cache_json",""),previousFetched);PlanArchive.save(c,group,raw,now);p.edit().putString("outage_cache_json",raw).putString("outage_cache_group",group).putLong("outage_cache_fetched",now).remove(ERROR).apply();if(old!=null&&!signature(old).equals(signature(fresh))&&p.getBoolean("outage_notify_change",false))PushService.notice(c,PushService.SCHEDULE,"Графік відключень змінено","Було: "+describe(old)+"\nСтало: "+describe(fresh));notifyTomorrow(c,group,raw,now);reminder(c);}catch(Exception e){p.edit().putString(ERROR,"Не вдалося перевірити графік на сьогодні").apply();}}
+    static synchronized void accept(Context c,String group,String raw){SharedPreferences p=Store.prefs(c);if(!group.equals(p.getString("outage_group","")))return;long now=System.currentTimeMillis();try{List<OutageSchedule.Window> fresh=OutageSchedule.parse(raw,group,now);List<OutageSchedule.Window> old=null;if(group.equals(p.getString("outage_cache_group","")))try{old=OutageSchedule.parse(p.getString("outage_cache_json",""),group,now);}catch(Exception ignored){}long previousFetched=p.getLong("outage_cache_fetched",0L);if(previousFetched>0&&group.equals(p.getString("outage_cache_group","")))PlanArchive.save(c,group,p.getString("outage_cache_json",""),previousFetched);PlanArchive.save(c,group,raw,now);p.edit().putString("outage_cache_json",raw).putString("outage_cache_group",group).putLong("outage_cache_fetched",now).remove(ERROR).remove(RETRY_AT).apply();if(old!=null&&!signature(old).equals(signature(fresh))&&p.getBoolean("outage_notify_change",false))PushService.notice(c,PushService.SCHEDULE,"Графік відключень змінено","Було: "+describe(old)+"\nСтало: "+describe(fresh));notifyTomorrow(c,group,raw,now);reminder(c);}catch(Exception e){failed(c,group,"Не вдалося перевірити графік на сьогодні");}}
     static int lead(Context c){int n=Store.prefs(c).getInt("outage_remind_minutes",15);return n==30||n==60?n:15;}
     static long atMinute(int minute,long now){Calendar cal=Calendar.getInstance(TimeZone.getTimeZone("Europe/Kyiv"));cal.setTimeInMillis(now);cal.set(Calendar.HOUR_OF_DAY,0);cal.set(Calendar.MINUTE,0);cal.set(Calendar.SECOND,0);cal.set(Calendar.MILLISECOND,0);cal.add(Calendar.MINUTE,minute);return cal.getTimeInMillis();}
     static synchronized void reminder(Context c){AlarmManager am=c.getSystemService(AlarmManager.class);PendingIntent pi=PendingIntent.getBroadcast(c,1904,new Intent(c,ScheduleReminder.class),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);am.cancel(pi);SharedPreferences p=Store.prefs(c);if(!p.getBoolean("outage_remind",false))return;String group=p.getString("outage_group","");if(!group.equals(p.getString("outage_cache_group","")))return;long now=System.currentTimeMillis();try{for(OutageSchedule.Window w:OutageSchedule.parse(p.getString("outage_cache_json",""),group,now)){if(w.tentative)continue;long start=atMinute(w.from,now),when=start-lead(c)*60000L;String key=OutageSchedule.day(now)+"/"+group+"/"+w.from;String dayKey=OutageSchedule.day(now)+"/"+group;Set<String> sent=dayKey.equals(p.getString("outage_reminder_day",""))?new HashSet<>(p.getStringSet("outage_reminder_sent",Collections.emptySet())):new HashSet<>();if(start<=now||sent.contains(key))continue;if(when<=now){sent.add(key);p.edit().putString("outage_reminder_day",dayKey).putStringSet("outage_reminder_sent",sent).apply();PushService.notice(c,PushService.SCHEDULE,"Наближається планове відключення",OutageSchedule.clock(w.from)+"–"+OutageSchedule.clock(w.to)+" · приблизно через "+Math.max(1,(start-now+59999)/60000)+" хв");continue;}am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,when,pi);break;}}catch(Exception ignored){}}
