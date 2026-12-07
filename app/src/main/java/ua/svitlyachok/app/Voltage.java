@@ -41,6 +41,9 @@ final class Voltage {
         if(alert)ed.putInt(ZONE,enabled?z:UNKNOWN);
         if(changed){int limit=z<0?low:z>0?high:0;ArrayList<Event> list=events(c);list.add(new Event(t,v,z,limit));list.sort(Comparator.comparingLong(e->e.time));JSONArray arr=new JSONArray();for(Event e:list){try{arr.put(new JSONObject().put("t",e.time).put("v",e.volts).put("z",e.zone).put("limit",e.limit));}catch(JSONException ignored){}}ed.putString(HISTORY,arr.toString());}
         ed.apply();
+        // Store accepted telemetry independently of the threshold notification switch.
+        // REST responses without a timestamp are observations at receipt time.
+        if(t<=0||(t<=received+60000L&&received-t<=300000L))VoltageSamples.record(c,id,Math.min(t>0?t:received,received),v);
         if(changed)PushService.notice(c,PushService.VOLTAGE,title(z),format(v)+(z<0?" · нижній поріг "+low+" В":z>0?" · верхній поріг "+high+" В":" · у межах "+low+"–"+high+" В"));
         return true;
     }

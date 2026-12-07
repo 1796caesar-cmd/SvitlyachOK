@@ -5,6 +5,11 @@ import java.util.*;
 
 final class Store {
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("svitlyachok",0);}
+    static final String CONNECTION_HISTORY="connection_notice_history", CONNECTION_START="connection_history_start";
+    static final class ConnectionEvent {final long time;final boolean restored;final String title,body;ConnectionEvent(long t,boolean r,String a,String b){time=t;restored=r;title=a;body=b;}}
+    static synchronized void beginConnectionHistory(Context c){if(!prefs(c).contains(CONNECTION_START))prefs(c).edit().putLong(CONNECTION_START,System.currentTimeMillis()).apply();}
+    static synchronized ArrayList<ConnectionEvent> connections(Context c){ArrayList<ConnectionEvent> list=new ArrayList<>();try{JSONArray arr=new JSONArray(prefs(c).getString(CONNECTION_HISTORY,"[]"));for(int i=0;i<arr.length();i++){JSONObject e=arr.getJSONObject(i);list.add(new ConnectionEvent(e.getLong("t"),e.getBoolean("restored"),e.getString("title"),e.optString("body")));}}catch(JSONException ignored){}return list;}
+    static synchronized void connectionNotice(Context c,boolean restored,String title,String body){beginConnectionHistory(c);try{JSONArray arr=new JSONArray(prefs(c).getString(CONNECTION_HISTORY,"[]"));arr.put(new JSONObject().put("t",System.currentTimeMillis()).put("restored",restored).put("title",title).put("body",body==null?"":body));prefs(c).edit().putString(CONNECTION_HISTORY,arr.toString()).apply();}catch(JSONException ignored){}}
     static final class Event { final long time; final boolean online, snapshot; Event(long t,boolean o,boolean s){time=t;online=o;snapshot=s;} }
     static synchronized ArrayList<Event> events(Context c){
         ArrayList<Event> a=new ArrayList<>();
