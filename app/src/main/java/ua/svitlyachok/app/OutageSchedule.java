@@ -114,7 +114,7 @@ final class OutageSchedule {
         int possible=totalMinutes(list,true);if(possible>0)a.add(windows,centered("? Додатково можливі: "+durationMinutes(possible),12,a.MUTED,true),3);
     }
     static String download() throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(DATA).openConnection();c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","SvitlyachOK");c.setRequestProperty("Cache-Control","no-cache");
+        HttpURLConnection c=(HttpURLConnection)new URL(DATA).openConnection();c.setUseCaches(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","SvitlyachOK");c.setRequestProperty("Cache-Control","no-cache");
         try{if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>2_000_000)throw new IOException("Завеликий файл графіка");out.write(b,0,n);}return out.toString("UTF-8");}}finally{c.disconnect();}
     }
     void close(){closed=true;detach();}
@@ -131,12 +131,12 @@ final class OutageSchedule {
 
     void showHome(LinearLayout parent){
         detach();if(!p.getBoolean("show_outage_schedule",true))return;
-        shownGroup=p.getString("outage_group","");long now=System.currentTimeMillis();String today=day(now);if(!today.equals(renderedDay))dayOffset=0;renderedDay=today;renderedTomorrow=tomorrowAvailable(shownGroup,now);if(!renderedTomorrow)dayOffset=0;
+        shownGroup=p.getString("outage_group","");long now=System.currentTimeMillis();String today=day(now);if(!today.equals(renderedDay))dayOffset=0;renderedDay=today;renderedTomorrow=tomorrowAvailable(shownGroup,now);
         LinearLayout card=a.compactTile(parent,false,9,11,1.45f);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",19,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));LinearLayout refreshButton=a.horizontal();refreshButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.setMinimumHeight(a.dp(44));refreshButton.setPadding(a.dp(5),0,a.dp(3),0);
         refreshIcon=a.text("⟳",27,a.YELLOW,true);a.center(refreshIcon);refreshButton.addView(refreshIcon,new LinearLayout.LayoutParams(a.dp(34),a.dp(36)));
         meta=a.text("—",13,a.MUTED,false);meta.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.addView(meta);header.addView(refreshButton);refreshTarget=refreshButton;
         a.press(refreshButton,()->refresh(true));showRefreshTime("—","Графік ще не завантажено");updateRefreshAnimation();card.addView(header);
-        LinearLayout choices=a.horizontal();for(int i=0;i<(renderedTomorrow?2:1);i++){final int offset=i;TextView b=a.button((i==0?"Сьогодні":"Завтра")+(dayOffset==i&&valid(shownGroup)?" · "+shownGroup:""),dayOffset==i,()->{dayOffset=offset;a.render();});b.setMinHeight(a.dp(32));b.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));b.setTextSize(13);b.setSingleLine(true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);choices.addView(b,lp);}a.add(card,choices,3);
+        LinearLayout choices=a.horizontal();for(int i=0;i<2;i++){final int offset=i;TextView b=a.button((i==0?"Сьогодні":"Завтра")+(dayOffset==i&&valid(shownGroup)?" · "+shownGroup:""),dayOffset==i,()->{dayOffset=offset;a.render();});b.setMinHeight(a.dp(32));b.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));b.setTextSize(13);b.setSingleLine(true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);choices.addView(b,lp);}a.add(card,choices,3);
         if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
@@ -149,7 +149,7 @@ final class OutageSchedule {
     private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}if(p.getLong("outage_cache_fetched",0)>lastAttempt&&p.getString(ScheduleJob.ERROR,"").isEmpty())error="";String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";settingsStatus.setText(status+(error.isEmpty()?"":"\n"+error));}
     private void refresh(boolean force){
         String group=p.getString("outage_group","");if(closed||!valid(group)){if(force)Toast.makeText(a,"Спочатку оберіть підчергу",Toast.LENGTH_SHORT).show();return;}
-        boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached)showRefreshTime("—","Графік ще не завантажено");}
+        boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached){long fetched=p.getLong("outage_cache_fetched",0L);if(dayOffset==1&&cacheValid(group)&&fetched>0)showRefreshTime(localTime(fetched),"Останнє успішне оновлення графіка о "+localTime(fetched));else showRefreshTime("—","Графік ще не завантажено");}}
         long now=System.currentTimeMillis();if(!force&&cacheValid(group)&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){if(label!=null&&!cached)message(dayOffset==1?"Графік на завтра ще не опубліковано":"Графік недоступний");settingsInfo();return;}
         if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");updateRefreshAnimation();settingsInfo();return;}
         if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
