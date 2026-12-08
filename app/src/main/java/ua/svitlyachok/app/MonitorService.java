@@ -91,12 +91,13 @@ public class MonitorService extends Service {
     }
     String shortTime(long t){return new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(t));}
     private Voltage.Decoder voltage=new Voltage.Decoder();
-    void snapshot(TuyaClient api,String id,String owner,long epoch) throws Exception {
+    boolean snapshot(TuyaClient api,String id,String owner,long epoch) throws Exception {
         JSONObject device=api.deviceSnapshot(id,owner);checkNetwork(epoch);boolean on=device.getBoolean("online");restSuccess();
-        if(!active(id))return;
+        if(!active(id))return false;
         long now=System.currentTimeMillis();record(id,on,now,true);
-        if(on){readVoltage(id,device,now);}else Voltage.unavailable(this);
+        boolean read=on&&readVoltage(id,device,now);if(!on)Voltage.unavailable(this);
         status("MQTT підключено · перевірка Tuya: "+(on?"онлайн":"офлайн")+" · "+shortTime(now),true);
+        return read;
     }
     static void start(Context c){c.startForegroundService(new Intent(c,MonitorService.class));}
     static void stop(Context c){c.stopService(new Intent(c,MonitorService.class));}
@@ -248,20 +249,21 @@ public class MonitorService extends Service {
             long interval=backupSeconds(this)*1000L;
             if((restRetryAt!=0&&elapsed>=restRetryAt)||(restRetryAt==0&&(checkRequested.getAndSet(false)||(backupEnabled&&elapsed-lastCheck>=interval)))){
                 checkRequested.set(false);
-                try{snapshot(api,id,owner,epoch);restRetryAt=0;lastCheck=SystemClock.elapsedRealtime();lastVoltageCheck=lastCheck;}
+                try{boolean read=snapshot(api,id,owner,epoch);restRetryAt=0;lastCheck=SystemClock.elapsedRealtime();if(read)lastVoltageCheck=lastCheck;}
                 catch(Exception e){restFailure(e);restRetryAt=SystemClock.elapsedRealtime()+REST_RETRY_MS;}
             }
             // Separate executor: frequent voltage requests must not block MQTT event handling.
             if(voltageFuture!=null&&voltageFuture.isDone()){
                 String result="";
                 try{JSONObject data=voltageFuture.get();checkNetwork(epoch);result=acceptVoltageSnapshot(id,data,voltageStartedAt);if(restRetryAt==0)restSuccess();}catch(InterruptedException e){throw e;}catch(Exception e){result="Не вдалося отримати напругу";if(restRetryAt==0){restFailure(e);restRetryAt=SystemClock.elapsedRealtime()+REST_RETRY_MS;}}
-                finally{voltageFuture=null;lastVoltageCheck=SystemClock.elapsedRealtime();finishVoltage(result);}
+                finally{voltageFuture=null;finishVoltage(result);}
             }
             int voltageInterval=Voltage.interval(this);
             long voltageElapsed=SystemClock.elapsedRealtime();
             ArrayList<Store.Event> voltageEvents=Store.events(this);
             boolean socketOnline=!voltageEvents.isEmpty()&&voltageEvents.get(voltageEvents.size()-1).online;
             if(restRetryAt==0&&voltageFuture==null&&beginVoltage(socketOnline&&voltageInterval>0&&voltageElapsed-lastVoltageCheck>=voltageInterval*1000L)){
+                lastVoltageCheck=voltageElapsed; // cadence is measured from request start, not REST completion
                 voltageStartedAt=System.currentTimeMillis();
                 // This request only reads the home snapshot. No changes to outage or coverage history.
                 voltageFuture=voltageExecutor.submit(()->api.deviceSnapshot(id,owner));

@@ -20,6 +20,15 @@ final class VoltageSamples extends SQLiteOpenHelper {
         if(device==null||device.isEmpty()||t<=0||!Double.isFinite(v))return;
         try{get(c).append(device,t,v);}catch(RuntimeException e){Log.w("SvitlyachOK","Cannot save voltage sample",e);}
     }
+    /** One successful, recent cloud observation per otherwise empty minute. */
+    static void recordIfMissing(Context c,String device,long t,double v){
+        if(device==null||device.isEmpty()||t<=0||!Double.isFinite(v))return;
+        try{get(c).insertMissing(device,t,v);}catch(RuntimeException e){Log.w("SvitlyachOK","Cannot save voltage snapshot",e);}
+    }
+    private synchronized void insertMissing(String device,long t,double v){
+        SQLiteDatabase db=getWritableDatabase();
+        db.execSQL("INSERT OR IGNORE INTO samples(device,minute,first_t,last_t,lo,hi,total,n) VALUES(?,?,?,?,?,?,?,1)",new Object[]{device,t/60000L,t,t,v,v,v});
+    }
     private synchronized void append(String device,long t,double v){
         long minute=t/60000L;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{

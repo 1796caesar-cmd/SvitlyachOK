@@ -8,14 +8,40 @@ import java.util.*;
 /** Voltage chart for the same Kyiv day/week/month selection as the power timeline. */
 final class VoltageGraph {
     static final int LOW_COLOR=0xffff9771,HIGH_COLOR=0xffff7777,LINE=0xffffd324;
+    static final long MAX_GAP=5*60000L;
+    // Check actual recorded power events, not a temporary MQTT coverage flag.
+    // Short communication gaps between real observations may be bridged, but known outages may not.
+    static boolean joinable(VoltageSamples.Point prev,VoltageSamples.Point next,List<TimelinePanel.Segment> power){
+        if(prev==null||next.first-prev.last>MAX_GAP)return false;
+        int lo=0,hi=power.size();
+        while(lo<hi){int mid=(lo+hi)>>>1;if(power.get(mid).to<=prev.last)lo=mid+1;else hi=mid;}
+        for(int j=lo;j<power.size()&&power.get(j).from<=next.first;j++){
+            if(power.get(j).color==TimelinePanel.OFF)return false;
+        }
+        return true;
+    }
+    static ArrayList<VoltageSamples.Point> aggregate(ArrayList<VoltageSamples.Point> minute,int bucket,List<TimelinePanel.Segment> power){
+        if(bucket<=1)return minute;
+        ArrayList<VoltageSamples.Point> result=new ArrayList<>();
+        VoltageSamples.Point current=null,prev=null;
+        for(VoltageSamples.Point p:minute){
+            if(current!=null&&current.first/60000L/bucket==p.first/60000L/bucket&&joinable(prev,p,power)){
+                current=new VoltageSamples.Point(current.first,p.last,Math.min(current.lo,p.lo),Math.max(current.hi,p.hi),current.total+p.total,current.count+p.count);
+            }else{if(current!=null)result.add(current);current=p;}
+            prev=p;
+        }
+        if(current!=null)result.add(current);
+        return result;
+    }
     static void show(MainActivity a,long first,long last,long now){
         int low=Voltage.low(a),high=Voltage.high(a),bucket=a.period==0?1:a.period==1?10:30;
-        ArrayList<VoltageSamples.Point> points=VoltageSamples.read(a,first,Math.min(last,now),bucket);
+        ArrayList<TimelinePanel.Segment> power=TimelinePanel.segments(Store.events(a),Collections.emptyList(),first,last,now);
+        ArrayList<VoltageSamples.Point> points=aggregate(VoltageSamples.read(a,first,Math.min(last,now),1),bucket,power);
         LinearLayout card=a.tile(a.body,false);card.addView(a.text("Графік напруги",19,a.WHITE,true));
         a.add(card,a.text("— Напруга, В (середнє за "+bucket+" хв) · вертикальні риски — мінімум/максимум",12,a.YELLOW,false),6);
         a.add(card,a.text("– – Нижній поріг: "+low+" В",14,LOW_COLOR,true),5);
         a.add(card,a.text("– – Верхній поріг: "+high+" В",14,HIGH_COLOR,true),3);
-        a.add(card,new Plot(a,first,last,now,low,high,points),8);
+        a.add(card,new Plot(a,first,last,low,high,points,power),8);
         a.add(card,a.text("Два пальці — масштаб · подвійний дотик — скинути",12,a.MUTED,false),4);
         if(points.isEmpty()){a.add(card,a.text("За цей період немає вимірювань. Графік накопичуватиметься після оновлення.",14,a.MUTED,false),9);return;}
         double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,sum=0;long count=0;
@@ -25,15 +51,14 @@ final class VoltageGraph {
         a.add(stats,a.text("Максимальна: "+Voltage.format(max),16,a.WHITE,true),6);
         a.add(stats,a.text("Середня: "+Voltage.format(sum/count),16,a.YELLOW,true),6);
         a.add(stats,a.text("Значень отримано: "+count,12,a.MUTED,false),6);
-        a.add(a.body,a.text("Дані від Tuya. Пропуски не означають 0 В. Пунктир — поточні пороги з налаштувань. Зберігаються вимірювання за останні 366 днів.",12,a.MUTED,false),8);
+        a.add(a.body,a.text("Дані від Tuya, зокрема останні доступні показники з успішних запитів. Проміжки до 5 хв з’єднано лінією, якщо немає відомого відключення; це не додаткові вимірювання. Розриви не означають 0 В. Пунктир — пороги. Дані зберігаються 366 днів.",12,a.MUTED,false),8);
     }
     static final class Plot extends View {
-        final MainActivity a;final long first,last;final int low,high;final ArrayList<VoltageSamples.Point> points;final ArrayList<TimelinePanel.Segment> coverage;final TimelinePanel.Zoom zoom;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final ScaleGestureDetector pinch;final GestureDetector gestures;final long allowedGap;
+        final MainActivity a;final long first,last;final int low,high;final ArrayList<VoltageSamples.Point> points;final ArrayList<TimelinePanel.Segment> coverage;final TimelinePanel.Zoom zoom;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final ScaleGestureDetector pinch;final GestureDetector gestures;
         final double minY,maxY,step;float lastFocus,lastX,downX,downY;boolean multi,dragging;final int slop;
-        Plot(MainActivity a,long first,long last,long now,int low,int high,ArrayList<VoltageSamples.Point> points){
+        Plot(MainActivity a,long first,long last,int low,int high,ArrayList<VoltageSamples.Point> points,ArrayList<TimelinePanel.Segment> power){
             super(a);this.a=a;this.first=first;this.last=last;this.low=low;this.high=high;this.points=points;zoom=a.timelineZoom;
-            coverage=TimelinePanel.segments(Store.events(a),TimelinePanel.marks(a),first,last,now);
-            allowedGap=Math.max(120000L,Voltage.interval(a)*2000L+60000L);
+            coverage=power;
             double min=low,max=high;for(VoltageSamples.Point p:points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);}
             double span=Math.max(20,max-min);step=span<=60?10:span<=120?20:span<=300?50:100;minY=Math.max(0,Math.floor((min-step/2)/step)*step);maxY=Math.ceil((max+step/2)/step)*step;
             slop=ViewConfiguration.get(a).getScaledTouchSlop();setContentDescription("Графік напруги в вольтах, нижній і верхній пороги. Масштаб двома пальцями.");
@@ -49,14 +74,19 @@ final class VoltageGraph {
             float l=left(),r=right(),t=top(),b=bottom();if(r<=l||b<=t)return;paint.setTextSize(a.dp(10));paint.setTextAlign(Paint.Align.RIGHT);
             for(double v=minY;v<=maxY+.001;v+=step){horizontal(c,v,0xff294662,false);paint.setColor(a.MUTED);c.drawText(Integer.toString((int)v),l-a.dp(5),y(v)+a.dp(3),paint);}
             c.save();c.clipRect(l,t,r,b);horizontal(c,low,LOW_COLOR,true);horizontal(c,high,HIGH_COLOR,true);
-            // Only join observations across a short gap with no known outage or loss of coverage.
-            int ci=0;VoltageSamples.Point prev=null;
-            for(VoltageSamples.Point p:points){float px=x(p.time());while(ci<coverage.size()&&prev!=null&&coverage.get(ci).to<=prev.last)ci++;
-                boolean connected=prev!=null&&p.first-prev.last<=allowedGap;
-                if(connected){for(int j=ci;j<coverage.size()&&coverage.get(j).from<p.first;j++){TimelinePanel.Segment s=coverage.get(j);if(s.to>prev.last&&s.color!=TimelinePanel.ON){connected=false;break;}}}
-                paint.setColor(LINE);paint.setStrokeWidth(a.dp(1));if(p.lo!=p.hi)c.drawLine(px,y(p.lo),px,y(p.hi),paint);
-                paint.setStrokeWidth(a.dp(2));if(connected)c.drawLine(x(prev.time()),y(prev.mean()),px,y(p.mean()),paint);c.drawCircle(px,y(p.mean()),a.dp(1.8f),paint);prev=p;
+            // No smoothing: retain actual mean and min/max at every observed bucket.
+            paint.setColor(LINE);paint.setStrokeCap(Paint.Cap.ROUND);
+            for(int i=0;i<points.size();i++){
+                VoltageSamples.Point p=points.get(i);float px=x(p.time());
+                boolean before=i>0&&joinable(points.get(i-1),p,coverage);
+                boolean after=i+1<points.size()&&joinable(p,points.get(i+1),coverage);
+                paint.setStrokeWidth(a.dp(1));if(p.lo!=p.hi)c.drawLine(px,y(p.lo),px,y(p.hi),paint);
+                paint.setStrokeWidth(a.dp(2));
+                if(before){VoltageSamples.Point prev=points.get(i-1);c.drawLine(x(prev.time()),y(prev.mean()),px,y(p.mean()),paint);}
+                // An isolated real observation is still visible, without round point markers.
+                if(!before&&!after)c.drawLine(px-a.dp(2),y(p.mean()),px+a.dp(2),y(p.mean()),paint);
             }
+            paint.setStrokeCap(Paint.Cap.BUTT);
             c.restore();paint.setColor(a.MUTED);paint.setStrokeWidth(a.dp(1));c.drawLine(l,b,r,b,paint);paint.setTextAlign(Paint.Align.CENTER);
             int labels=Math.max(2,Math.min(5,(int)(width()/a.dp(65))));double visible=(last-first)/zoom.scale;long start=first+(long)(zoom.offset*(last-first));boolean showTime=visible<=2*86400000L;
             for(int i=0;i<=labels;i++){long at=start+(long)(visible*i/labels);float px=l+width()*i/labels;String label=TimelinePanel.fmt(at,showTime?"HH:mm":"dd.MM");if(at==last&&showTime)label="24:00";paint.setColor(a.MUTED);c.drawLine(px,b,px,b+a.dp(4),paint);float half=paint.measureText(label)/2;c.drawText(label,Math.max(l+half,Math.min(r-half,px)),b+a.dp(17),paint);}

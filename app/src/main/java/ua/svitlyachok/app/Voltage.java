@@ -24,7 +24,7 @@ final class Voltage {
     static double value(Context c){SharedPreferences p=Store.prefs(c);return p.getString("device_id","").equals(p.getString(DEVICE,"?"))?p.getFloat(VALUE,Float.NaN):Double.NaN;}
     static final class Event {final long time;final double volts;final int zone,limit;Event(long t,double v,int z,int l){time=t;volts=v;zone=z;limit=l;}}
     static synchronized ArrayList<Event> events(Context c){ArrayList<Event> list=new ArrayList<>();try{JSONArray arr=new JSONArray(Store.prefs(c).getString(HISTORY,"[]"));for(int i=0;i<arr.length();i++){JSONObject e=arr.getJSONObject(i);list.add(new Event(e.getLong("t"),e.getDouble("v"),e.getInt("z"),e.optInt("limit")));}}catch(JSONException ignored){}return list;}
-    static synchronized boolean sample(Context c,String id,double v,long t,boolean alert){
+    static synchronized boolean sample(Context c,String id,double v,long t,boolean alert,boolean snapshot){
         if(!Double.isFinite(v)||v<=0||v>500)return false;
         SharedPreferences p=Store.prefs(c);if(!p.getBoolean("monitor_enabled",false)||!id.equals(p.getString("device_id","")))return false;
         boolean same=id.equals(p.getString(DEVICE,""));long previousTime=same?p.getLong(LAST_TIMED,p.getLong(TIME,0)):0;
@@ -32,7 +32,13 @@ final class Voltage {
         if(t>0&&t<previousTime)return false;
         // A REST value without a measurement timestamp may refresh the display, but
         // must not reset the MQTT ordering watermark or trigger threshold alerts.
-        if(t>0&&t==previousTime&&same&&Float.compare(p.getFloat(VALUE,Float.NaN),(float)v)==0&&(!alert||p.contains(ZONE))){p.edit().putLong(RECEIVED,received).apply();return true;}
+        if(t>0&&t==previousTime&&same&&Float.compare(p.getFloat(VALUE,Float.NaN),(float)v)==0&&(!alert||p.contains(ZONE))){
+            p.edit().putLong(RECEIVED,received).apply();
+            // A successful cloud snapshot is an observation even if its device timestamp is unchanged.
+            // Do not fill missing minutes with cached readings or duplicate MQTT messages.
+            if(snapshot&&fresh(t,received))VoltageSamples.recordIfMissing(c,id,received,v);
+            return true;
+        }
         int low=low(c),high=high(c),z=zone(v,low,high),old=same?p.getInt(ZONE,UNKNOWN):UNKNOWN;
         SharedPreferences.Editor ed=p.edit().putString(DEVICE,id).putFloat(VALUE,(float)v).putLong(TIME,t).putLong(RECEIVED,received);
         if(t>0)ed.putLong(LAST_TIMED,t);else if(!same)ed.remove(LAST_TIMED);
@@ -43,10 +49,14 @@ final class Voltage {
         ed.apply();
         // Store accepted telemetry independently of the threshold notification switch.
         // REST responses without a timestamp are observations at receipt time.
-        if(t<=0||(t<=received+60000L&&received-t<=300000L))VoltageSamples.record(c,id,Math.min(t>0?t:received,received),v);
+        if(fresh(t,received)){
+            VoltageSamples.record(c,id,Math.min(t>0?t:received,received),v);
+            if(snapshot&&t>0)VoltageSamples.recordIfMissing(c,id,received,v);
+        }
         if(changed)PushService.notice(c,PushService.VOLTAGE,title(z),format(v)+(z<0?" · нижній поріг "+low+" В":z>0?" · верхній поріг "+high+" В":" · у межах "+low+"–"+high+" В"));
         return true;
     }
+    private static boolean fresh(long t,long received){return t<=0||(t<=received+60000L&&received-t<=300000L);}
     /** Tuya shares voltage as a scaled integer. Discover the DP rather than assuming DP 20. */
     static final class Decoder {
         int dp=-1,scale=1;String code="cur_voltage";
@@ -64,7 +74,7 @@ final class Voltage {
             if(t>0&&t<100000000000L)t*=1000L;
             if(t>now+60000L)t=0L;
             if(alert&&t<=0)t=now;
-            return sample(c,id,decode(raw),t,t>0&&now-t<=300000L);
+            return sample(c,id,decode(raw),t,t>0&&now-t<=300000L,!alert);
         }
     }
 }
