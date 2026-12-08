@@ -61,3 +61,6 @@
 ---
 
 **💙💛 СвітлячОК — світло під контролем, навіть коли тебе немає вдома!**
+
+### Джерело графіка відключень
+Основне: [АТ «Житомиробленерго»](https://www.ztoe.com.ua/unhooking-search.php). Резервне: [OE_OUTAGE_DATA](https://github.com/yaroslav2901/OE_OUTAGE_DATA).

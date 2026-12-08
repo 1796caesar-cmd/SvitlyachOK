@@ -189,7 +189,7 @@ public class MainActivity extends Activity {
         if(restRetry>0)add(l,text("Повтор Smart Life: "+diagnosticDate(restRetry),12,MUTED,false),3);
         add(l,text(p.getString("monitor_status","Моніторинг не запущено"),12,MUTED,false),4);
         diag(l,"Графік",p.getBoolean(ScheduleJob.ENABLED,false)?"Фонове оновлення увімкнено":"Фонове оновлення вимкнено",p.getBoolean(ScheduleJob.ENABLED,false));
-        long f=p.getLong("outage_cache_fetched",0);if(f>0)add(l,text("Графік отримано: "+date(f),12,MUTED,false),4);add(l,text(p.getString(ScheduleJob.ERROR,""),12,MUTED,false),3);long scheduleRetry=p.getLong(ScheduleJob.RETRY_AT,0);if(scheduleRetry>0)add(l,text("Повтор графіка: "+diagnosticDate(scheduleRetry),12,MUTED,false),3);
+        long f=p.getLong("outage_cache_fetched",0);if(f>0){add(l,text("Графік отримано: "+date(f),12,MUTED,false),4);add(l,text("Джерело графіка: "+OutageSchedule.source(p.getString("outage_cache_json","")),12,MUTED,false),3);}add(l,text(p.getString(ScheduleJob.ERROR,""),12,MUTED,false),3);long scheduleRetry=p.getLong(ScheduleJob.RETRY_AT,0);if(scheduleRetry>0)add(l,text("Повтор графіка: "+diagnosticDate(scheduleRetry),12,MUTED,false),3);
         boolean notifications=getSystemService(NotificationManager.class).areNotificationsEnabled();diag(l,"Сповіщення Android",notifications?"Дозволено":"Заборонено",notifications);
         boolean battery=getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());diag(l,"Оптимізація батареї",battery?"Виняток дозволено":"Оптимізація діє",battery);
         add(body,button("Оновити діагностику",true,this::render),12);

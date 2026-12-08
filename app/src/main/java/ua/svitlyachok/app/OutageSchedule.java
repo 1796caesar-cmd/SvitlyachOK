@@ -17,6 +17,7 @@ import java.util.*;
 
 /** Independent published schedule; never used as the measured power state. */
 final class OutageSchedule {
+    static final String OFFICIAL="https://www.ztoe.com.ua/unhooking-search.php";
     static final String DATA="https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Zhytomyroblenergo.json";
     static final String[] GROUPS={"1.1","1.2","2.1","2.2","3.1","3.2","4.1","4.2","5.1","5.2","6.1","6.2"};
     static final long MAX_AGE=30*60*1000L;
@@ -60,17 +61,16 @@ final class OutageSchedule {
         if(!valid(group))throw new IOException("Невідома підчерга");
         JSONObject root=new JSONObject(raw);
         if(!"Zhytomyr".equals(root.optString("regionId")))throw new IOException("Неправильний регіон");
-        JSONObject fact=root.getJSONObject("fact");long today=fact.getLong("today");
-        if(requireToday&&!day(today*1000L).equals(day(target)))throw new IOException("Графік ще не опубліковано на сьогодні");
+        JSONObject fact=root.getJSONObject("fact");
+        // The explicit dated entry, not the provider's potentially stale today pointer, is authoritative.
         JSONObject dates=fact.getJSONObject("data");String found=null;
         for(Iterator<String> it=dates.keys();it.hasNext();){String k=it.next();try{if(day(Long.parseLong(k)*1000L).equals(day(target))) {found=k;break;}}catch(NumberFormatException ignored){}}
         if(found==null)throw new IOException("Графік на цю дату ще не опубліковано");
         JSONObject hours=dates.getJSONObject(found).getJSONObject("GPV"+group);
-        JSONObject zones=root.getJSONObject("preset").getJSONObject("time_zone");
+        
         ArrayList<Window> merged=new ArrayList<>();
         for(int h=1;h<=24;h++){
-            String k=Integer.toString(h);int from=minutes(zones.getJSONArray(k).getString(1)),to=minutes(zones.getJSONArray(k).getString(2));
-            if(from!=(h-1)*60||to!=h*60)throw new IOException("Невірні інтервали графіка");
+            String k=Integer.toString(h);int from=(h-1)*60,to=h*60;
             String code=hours.getString(k);boolean tentative=false;
             switch(code){case "yes":continue;case "no":break;case "first":to=from+30;break;case "second":from=to-30;break;case "maybe":tentative=true;break;default:throw new IOException("Невідомий стан графіка");}
             Window last=merged.isEmpty()?null:merged.get(merged.size()-1);
@@ -113,9 +113,38 @@ final class OutageSchedule {
         LinearLayout summary=a.horizontal();TextView title=a.text("Усього за графіком:",15,a.WHITE,true);summary.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView total=a.text(durationMinutes(totalMinutes(list,false)),22,a.YELLOW,true);total.setGravity(android.view.Gravity.END);summary.addView(total);a.add(windows,summary,9);
         int possible=totalMinutes(list,true);if(possible>0)a.add(windows,centered("? Додатково можливі: "+durationMinutes(possible),12,a.MUTED,true),3);
     }
-    static String download() throws Exception {
-        HttpURLConnection c=(HttpURLConnection)new URL(DATA).openConnection();c.setUseCaches(false);c.setConnectTimeout(12000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","SvitlyachOK");c.setRequestProperty("Cache-Control","no-cache");
-        try{if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>2_000_000)throw new IOException("Завеликий файл графіка");out.write(b,0,n);}return out.toString("UTF-8");}}finally{c.disconnect();}
+    private static byte[] request(String url) throws Exception {
+        HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
+        c.setUseCaches(false);c.setConnectTimeout(10000);c.setReadTimeout(12000);
+        c.setRequestProperty("User-Agent","SvitlyachOK/Android");c.setRequestProperty("Cache-Control","no-cache, no-store");c.setRequestProperty("Pragma","no-cache");
+        try{if(c.getResponseCode()!=200)throw new IOException("HTTP "+c.getResponseCode());try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(out.size()+n>2_000_000)throw new IOException("Завеликий файл графіка");out.write(b,0,n);}return out.toByteArray();}}finally{c.disconnect();}
+    }
+    static boolean hasDate(String raw,String group,long date){try{parseDate(raw,group,date,false);return true;}catch(Exception e){return false;}}
+    static boolean hasCurrentDay(String raw,String group,long now){return hasDate(raw,group,now)||hasDate(raw,group,tomorrow(now));}
+    static String source(String raw){try{return new JSONObject(raw).optString("svit_source","OE_OUTAGE_DATA");}catch(Exception e){return "—";}}
+    private static String official(String group,long now)throws Exception{
+        byte[] bytes=request(OFFICIAL+"?_="+now);
+        // The operator normally declares Windows-1251; accept UTF-8 if the site switches encoding.
+        String html=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+        if(!html.contains("Підчерга")&&!html.contains("Черга"))html=new String(bytes,java.nio.charset.Charset.forName("windows-1251"));
+        Map<java.time.LocalDate,boolean[]> plans=OfficialScheduleParser.parse(html,group);
+        JSONObject dates=new JSONObject();java.time.ZoneId zone=java.time.ZoneId.of("Europe/Kyiv");
+        java.time.LocalDate today=java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
+        for(Map.Entry<java.time.LocalDate,boolean[]> e:plans.entrySet()){
+            if(!e.getKey().equals(today)&&!e.getKey().equals(today.plusDays(1)))continue;
+            JSONObject hours=new JSONObject();boolean[] slots=e.getValue();for(int h=0;h<24;h++)hours.put(Integer.toString(h+1),OfficialScheduleParser.hourCode(slots[h*2],slots[h*2+1]));
+            dates.put(Long.toString(e.getKey().atStartOfDay(zone).toEpochSecond()),new JSONObject().put("GPV"+group,hours));
+        }
+        String raw=new JSONObject().put("regionId","Zhytomyr").put("svit_source","Житомиробленерго").put("fact",new JSONObject().put("today",today.atStartOfDay(zone).toEpochSecond()).put("data",dates)).toString();
+        if(!hasCurrentDay(raw,group,now))throw new IOException("На сайті немає графіка на потрібні дати");return raw;
+    }
+    static String download(String group) throws Exception {
+        long now=System.currentTimeMillis();String primaryError;
+        try{return official(group,now);}catch(Exception e){primaryError=e.getMessage();}
+        try{String raw=new String(request(DATA+"?_="+now),java.nio.charset.StandardCharsets.UTF_8);
+            if(!hasCurrentDay(raw,group,now))throw new IOException("Резерв містить застарілі дати");
+            return new JSONObject(raw).put("svit_source","OE_OUTAGE_DATA (резерв)").toString();
+        }catch(Exception e){throw new IOException("Житомиробленерго: "+primaryError+"; резерв: "+e.getMessage(),e);}
     }
     void close(){closed=true;detach();}
     void detach(){stopRefreshAnimation();label=null;meta=null;windows=null;settingsStatus=null;refreshIcon=null;refreshTarget=null;}
@@ -140,25 +169,25 @@ final class OutageSchedule {
         if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
-    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(renderedTomorrow!=tomorrowAvailable(shownGroup,now)){a.render();return;}if(now-p.getLong("outage_cache_fetched",0L)>MAX_AGE||!cacheValid(p.getString("outage_group","")))refresh(false);}
-    private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;parse(p.getString("outage_cache_json",""),group,System.currentTimeMillis());return true;}catch(Exception ignored){return false;}}
+    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(renderedTomorrow!=tomorrowAvailable(shownGroup,now)){a.render();return;}long interval=ScheduleJob.interval(a)*60000L;if(now-p.getLong("outage_cache_fetched",0L)>=interval||!cacheValid(p.getString("outage_group","")))refresh(false);}
+    private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;String raw=p.getString("outage_cache_json","");return new JSONObject(raw).has("svit_source")&&hasCurrentDay(raw,group,System.currentTimeMillis());}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
+        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Джерело: "+source(raw)+". Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
     }
-    private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}if(p.getLong("outage_cache_fetched",0)>lastAttempt&&p.getString(ScheduleJob.ERROR,"").isEmpty())error="";String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";settingsStatus.setText(status+(error.isEmpty()?"":"\n"+error));}
+    private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}if(p.getLong("outage_cache_fetched",0)>lastAttempt&&p.getString(ScheduleJob.ERROR,"").isEmpty())error="";String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";String problem=error.isEmpty()?p.getString(ScheduleJob.ERROR,""):error;settingsStatus.setText(status+(cacheValid(group)?"\nДжерело: "+source(p.getString("outage_cache_json","")):"")+(problem.isEmpty()?"":"\n"+problem));}
     private void refresh(boolean force){
         String group=p.getString("outage_group","");if(closed||!valid(group)){if(force)Toast.makeText(a,"Спочатку оберіть підчергу",Toast.LENGTH_SHORT).show();return;}
         boolean cached=cacheValid(group);if(label!=null&&group.equals(shownGroup)){cached=renderCache();if(!cached){long fetched=p.getLong("outage_cache_fetched",0L);if(dayOffset==1&&cacheValid(group)&&fetched>0)showRefreshTime(localTime(fetched),"Останнє успішне оновлення графіка о "+localTime(fetched));else showRefreshTime("—","Графік ще не завантажено");}}
-        long now=System.currentTimeMillis();if(!force&&cacheValid(group)&&now-p.getLong("outage_cache_fetched",0)<MAX_AGE){if(label!=null&&!cached)message(dayOffset==1?"Графік на завтра ще не опубліковано":"Графік недоступний");settingsInfo();return;}
+        long now=System.currentTimeMillis();if(!force&&cacheValid(group)&&now-p.getLong("outage_cache_fetched",0)<ScheduleJob.interval(a)*60000L){if(label!=null&&!cached)message(dayOffset==1?"Графік на завтра ще не опубліковано":"Графік на сьогодні ще не опубліковано");settingsInfo();return;}
         if(!inFlight.isEmpty()){if(label!=null&&!cached)message("Оновлення графіка…");updateRefreshAnimation();settingsInfo();return;}
-        if(!force&&now-lastAttempt<60_000&&!error.isEmpty()){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
+        if(!force&&now-lastAttempt<60_000){if(label!=null&&!cached)message("Графік недоступний");settingsInfo();return;}
         inFlight=group;updateRefreshAnimation();lastAttempt=now;error="";if(label!=null&&!cached)message("Оновлення графіка…");settingsInfo();
-        new Thread(()->{String raw=null,fail=null;try{raw=download();parse(raw,group,System.currentTimeMillis());}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
+        new Thread(()->{String raw=null,fail=null;try{raw=download(group);}catch(Exception e){fail=e.getMessage()==null?"Помилка мережі":e.getMessage();}
             final String data=raw,problem=fail;a.runOnUiThread(()->{inFlight="";stopRefreshAnimation();if(closed)return;if(!group.equals(p.getString("outage_group",""))){lastAttempt=0;if(label!=null||settingsStatus!=null)refresh(true);return;}
                 if(problem==null){if(p.getLong("outage_cache_fetched",0)<=now)ScheduleJob.accept(a,group,data);error="";}else if(p.getLong("outage_cache_fetched",0)<=now){error="Не вдалося оновити: "+problem;ScheduleJob.manualFailed(a,group,error);}
                 if(label!=null&&group.equals(shownGroup)&&renderedTomorrow!=tomorrowAvailable(group,System.currentTimeMillis()))a.render();
-                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message(dayOffset==1&&problem==null?"Графік на завтра ще не опубліковано":"Графік недоступний");else if(problem!=null)showRefreshTime(localTime(p.getLong("outage_cache_fetched",0L))+" ⚠",error);}
+                if(label!=null&&group.equals(shownGroup)){boolean ok=renderCache();if(!ok)message(problem==null?(dayOffset==1?"Графік на завтра ще не опубліковано":"Графік на сьогодні ще не опубліковано"):"Графік недоступний");else if(problem!=null)showRefreshTime(localTime(p.getLong("outage_cache_fetched",0L))+" ⚠",error);}
                 settingsInfo();if(force&&(settingsStatus!=null||refreshTarget!=null))Toast.makeText(a,problem==null?"Графік оновлено":"Не вдалося оновити графік",Toast.LENGTH_SHORT).show();
             });},"outage-schedule").start();
     }
