@@ -17,7 +17,7 @@ import java.util.*;
 
 /** Independent published schedule; never used as the measured power state. */
 final class OutageSchedule {
-    static final String OFFICIAL="https://www.ztoe.com.ua/unhooking-search.php";
+    static final String SOURCE="OE_OUTAGE_DATA";
     static final String DATA="https://raw.githubusercontent.com/yaroslav2901/OE_OUTAGE_DATA/main/data/Zhytomyroblenergo.json";
     static final String[] GROUPS={"1.1","1.2","2.1","2.2","3.1","3.2","4.1","4.2","5.1","5.2","6.1","6.2"};
     static final long MAX_AGE=30*60*1000L;
@@ -44,7 +44,7 @@ final class OutageSchedule {
     }
     private boolean tomorrowAvailable(String group,long now){
         return valid(group)&&group.equals(p.getString("outage_cache_group",""))
-            &&tomorrowPlan(p.getString("outage_cache_json",""),group,now)!=null;
+            &&trusted(p.getString("outage_cache_json",""))&&tomorrowPlan(p.getString("outage_cache_json",""),group,now)!=null;
     }
     OutageSchedule(MainActivity activity){a=activity;p=Store.prefs(a);}
     static boolean valid(String group){return Arrays.asList(GROUPS).contains(group);}
@@ -72,7 +72,7 @@ final class OutageSchedule {
         for(int h=1;h<=24;h++){
             String k=Integer.toString(h);int from=(h-1)*60,to=h*60;
             String code=hours.getString(k);boolean tentative=false;
-            switch(code){case "yes":continue;case "no":break;case "first":to=from+30;break;case "second":from=to-30;break;case "maybe":tentative=true;break;default:throw new IOException("Невідомий стан графіка");}
+            switch(code){case "yes":continue;case "no":break;case "first":to=from+30;break;case "second":from=to-30;break;case "maybe":tentative=true;break;case "mfirst":tentative=true;to=from+30;break;case "msecond":tentative=true;from=to-30;break;default:throw new IOException("Невідомий стан графіка");}
             Window last=merged.isEmpty()?null:merged.get(merged.size()-1);
             if(last!=null&&last.to==from&&last.tentative==tentative)last.to=to;else merged.add(new Window(from,to,tentative));
         }
@@ -121,30 +121,28 @@ final class OutageSchedule {
     }
     static boolean hasDate(String raw,String group,long date){try{parseDate(raw,group,date,false);return true;}catch(Exception e){return false;}}
     static boolean hasCurrentDay(String raw,String group,long now){return hasDate(raw,group,now)||hasDate(raw,group,tomorrow(now));}
-    static String source(String raw){try{return new JSONObject(raw).optString("svit_source","OE_OUTAGE_DATA");}catch(Exception e){return "—";}}
-    private static String official(String group,long now)throws Exception{
-        byte[] bytes=request(OFFICIAL+"?_="+now);
-        // The operator normally declares Windows-1251; accept UTF-8 if the site switches encoding.
-        String html=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
-        if(!html.contains("Підчерга")&&!html.contains("Черга"))html=new String(bytes,java.nio.charset.Charset.forName("windows-1251"));
-        Map<java.time.LocalDate,boolean[]> plans=OfficialScheduleParser.parse(html,group);
-        JSONObject dates=new JSONObject();java.time.ZoneId zone=java.time.ZoneId.of("Europe/Kyiv");
-        java.time.LocalDate today=java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate();
-        for(Map.Entry<java.time.LocalDate,boolean[]> e:plans.entrySet()){
-            if(!e.getKey().equals(today)&&!e.getKey().equals(today.plusDays(1)))continue;
-            JSONObject hours=new JSONObject();boolean[] slots=e.getValue();for(int h=0;h<24;h++)hours.put(Integer.toString(h+1),OfficialScheduleParser.hourCode(slots[h*2],slots[h*2+1]));
-            dates.put(Long.toString(e.getKey().atStartOfDay(zone).toEpochSecond()),new JSONObject().put("GPV"+group,hours));
-        }
-        String raw=new JSONObject().put("regionId","Zhytomyr").put("svit_source","Житомиробленерго").put("fact",new JSONObject().put("today",today.atStartOfDay(zone).toEpochSecond()).put("data",dates)).toString();
-        if(!hasCurrentDay(raw,group,now))throw new IOException("На сайті немає графіка на потрібні дати");return raw;
+    static String source(String raw){try{return new JSONObject(raw).optString("svit_source","—");}catch(Exception e){return "—";}}
+    static boolean trusted(String raw){return SOURCE.equals(source(raw));}
+    static long revision(String raw){
+        try{SimpleDateFormat f=new SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.ROOT);f.setLenient(false);f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));return f.parse(new JSONObject(raw).getJSONObject("fact").getString("update")).getTime();}catch(Exception e){return 0;}
     }
     static String download(String group) throws Exception {
-        long now=System.currentTimeMillis();String primaryError;
-        try{return official(group,now);}catch(Exception e){primaryError=e.getMessage();}
-        try{String raw=new String(request(DATA+"?_="+now),java.nio.charset.StandardCharsets.UTF_8);
-            if(!hasCurrentDay(raw,group,now))throw new IOException("Резерв містить застарілі дати");
-            return new JSONObject(raw).put("svit_source","OE_OUTAGE_DATA (резерв)").toString();
-        }catch(Exception e){throw new IOException("Житомиробленерго: "+primaryError+"; резерв: "+e.getMessage(),e);}
+        long now=System.currentTimeMillis();
+        String raw=new String(request(DATA+"?_="+now),java.nio.charset.StandardCharsets.UTF_8);
+        JSONObject root=new JSONObject(raw);
+        if(!root.optBoolean("ok",true)||!hasCurrentDay(raw,group,now))throw new IOException("OE_OUTAGE_DATA: немає актуального графіка");
+        return root.put("svit_source",SOURCE).toString();
+    }
+    // Preserve a previously published day if a fresh response temporarily omits it.
+    static String preserveMissing(String raw,String previous,String group,long now)throws Exception{
+        if(!trusted(previous))return raw;
+        JSONObject next=new JSONObject(raw),old=new JSONObject(previous);
+        JSONObject dates=next.getJSONObject("fact").getJSONObject("data"),oldDates=old.getJSONObject("fact").getJSONObject("data");
+        for(long date:new long[]{now,tomorrow(now)}){
+            if(hasDate(raw,group,date)||!hasDate(previous,group,date))continue;
+            for(Iterator<String> it=oldDates.keys();it.hasNext();){String k=it.next();try{if(day(Long.parseLong(k)*1000L).equals(day(date)))dates.put(k,oldDates.getJSONObject(k));}catch(NumberFormatException ignored){}}
+        }
+        return next.toString();
     }
     void close(){closed=true;detach();}
     void detach(){stopRefreshAnimation();label=null;meta=null;windows=null;settingsStatus=null;refreshIcon=null;refreshTarget=null;}
@@ -170,10 +168,10 @@ final class OutageSchedule {
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
     void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(renderedTomorrow!=tomorrowAvailable(shownGroup,now)){a.render();return;}long interval=ScheduleJob.interval(a)*60000L;if(now-p.getLong("outage_cache_fetched",0L)>=interval||!cacheValid(p.getString("outage_group","")))refresh(false);}
-    private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;String raw=p.getString("outage_cache_json","");return new JSONObject(raw).has("svit_source")&&hasCurrentDay(raw,group,System.currentTimeMillis());}catch(Exception ignored){return false;}}
+    private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;String raw=p.getString("outage_cache_json","");return trusted(raw)&&hasCurrentDay(raw,group,System.currentTimeMillis());}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group","")))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Джерело: "+source(raw)+". Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
+        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group",""))||!trusted(raw))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Джерело: "+source(raw)+". Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
     }
     private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}if(p.getLong("outage_cache_fetched",0)>lastAttempt&&p.getString(ScheduleJob.ERROR,"").isEmpty())error="";String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";String problem=error.isEmpty()?p.getString(ScheduleJob.ERROR,""):error;settingsStatus.setText(status+(cacheValid(group)?"\nДжерело: "+source(p.getString("outage_cache_json","")):"")+(problem.isEmpty()?"":"\n"+problem));}
     private void refresh(boolean force){
