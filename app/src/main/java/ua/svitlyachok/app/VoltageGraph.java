@@ -33,33 +33,42 @@ final class VoltageGraph {
         if(current!=null)result.add(current);
         return result;
     }
+    static final class Series {
+        final Sockets.Device device;final ArrayList<VoltageSamples.Point> points;final List<TimelinePanel.Segment> power;final int low,high,color;
+        Series(Sockets.Device d,ArrayList<VoltageSamples.Point> p,List<TimelinePanel.Segment> coverage,int lo,int hi,int c){device=d;points=p;power=coverage;low=lo;high=hi;color=c;}
+    }
     static void show(MainActivity a,long first,long last,long now){
-        int low=Voltage.low(a),high=Voltage.high(a),bucket=a.period==0?1:a.period==1?10:30;
+        int bucket=a.period==0?1:a.period==1?10:30;
         ArrayList<TimelinePanel.Segment> power=TimelinePanel.segments(Store.events(a),Collections.emptyList(),first,last,now);
-        ArrayList<VoltageSamples.Point> points=aggregate(VoltageSamples.read(a,first,Math.min(last,now),1),bucket,power);
+        ArrayList<Series> series=new ArrayList<>();int index=0;
         LinearLayout card=a.tile(a.body,false);card.addView(a.text("Графік напруги",19,a.WHITE,true));
-        a.add(card,a.text("— Напруга, В (середнє за "+bucket+" хв) · вертикальні риски — мінімум/максимум",12,a.YELLOW,false),6);
-        a.add(card,a.text("– – Нижній поріг: "+low+" В",14,LOW_COLOR,true),5);
-        a.add(card,a.text("– – Верхній поріг: "+high+" В",14,HIGH_COLOR,true),3);
-        a.add(card,new Plot(a,first,last,low,high,points,power),8);
+        a.add(card,a.text("Середнє за "+bucket+" хв · вертикальні риски — мінімум/максимум",12,a.MUTED,false),6);
+        for(Sockets.Device d:Sockets.all(a)){
+            List<TimelinePanel.Segment> coverage=d.id.equals(Sockets.primary(a))?power:Collections.emptyList();
+            ArrayList<VoltageSamples.Point> points=aggregate(VoltageSamples.read(a,d.id,first,Math.min(last,now),1),bucket,coverage);
+            Series item=new Series(d,points,coverage,Voltage.low(a,d.id),Voltage.high(a,d.id),Sockets.color(index++));series.add(item);
+            a.add(card,a.text("— "+d.name+" · пороги "+item.low+"–"+item.high+" В",14,item.color,true),5);
+        }
+        if(series.isEmpty()){a.add(card,a.text("Додайте розетку в налаштуваннях.",14,a.MUTED,false),9);return;}
+        a.add(card,new Plot(a,first,last,series),8);
         a.add(card,a.text("Два пальці — масштаб · подвійний дотик — скинути",12,a.MUTED,false),4);
-        if(points.isEmpty()){a.add(card,a.text("За цей період немає вимірювань. Графік накопичуватиметься після оновлення.",14,a.MUTED,false),9);return;}
-        double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,sum=0;long count=0;
-        for(VoltageSamples.Point p:points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);sum+=p.total;count+=p.count;}
-        LinearLayout stats=a.tile(a.body,false);stats.addView(a.text("Показники за період",18,a.WHITE,true));
-        a.add(stats,a.text("Мінімальна: "+Voltage.format(min),16,a.WHITE,true),8);
-        a.add(stats,a.text("Максимальна: "+Voltage.format(max),16,a.WHITE,true),6);
-        a.add(stats,a.text("Середня: "+Voltage.format(sum/count),16,a.YELLOW,true),6);
-        a.add(stats,a.text("Значень отримано: "+count,12,a.MUTED,false),6);
-        a.add(a.body,a.text("Дані від Tuya, зокрема останні доступні показники з успішних запитів. Проміжки до 5 хв з’єднано лінією, якщо немає відомого відключення; це не додаткові вимірювання. Розриви не означають 0 В. Пунктир — пороги. Дані зберігаються 366 днів.",12,a.MUTED,false),8);
+        for(Series item:series){LinearLayout stats=a.tile(a.body,false);stats.addView(a.text("Показники · "+item.device.name,18,item.color,true));
+            if(item.points.isEmpty()){a.add(stats,a.text("За цей період немає вимірювань.",14,a.MUTED,false),8);continue;}
+            double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,sum=0;long count=0;
+            for(VoltageSamples.Point p:item.points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);sum+=p.total;count+=p.count;}
+            a.add(stats,a.text("Мінімальна: "+Voltage.format(min),16,a.WHITE,true),8);
+            a.add(stats,a.text("Максимальна: "+Voltage.format(max),16,a.WHITE,true),6);
+            a.add(stats,a.text("Середня: "+Voltage.format(sum/count),16,item.color,true),6);
+            a.add(stats,a.text("Значень отримано: "+count,12,a.MUTED,false),6);
+        }
+        a.add(a.body,a.text("Дані від Tuya. Проміжки до 5 хв між вимірами можуть бути з’єднані; це не додаткові вимірювання. Розриви не означають 0 В. Пунктир — пороги відповідної розетки. Дані зберігаються 366 днів.",12,a.MUTED,false),8);
     }
     static final class Plot extends View {
-        final MainActivity a;final long first,last;final int low,high;final ArrayList<VoltageSamples.Point> points;final ArrayList<TimelinePanel.Segment> coverage;final TimelinePanel.Zoom zoom;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final ScaleGestureDetector pinch;final GestureDetector gestures;
+        final MainActivity a;final long first,last;final ArrayList<Series> series;final TimelinePanel.Zoom zoom;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final ScaleGestureDetector pinch;final GestureDetector gestures;
         final double minY,maxY,step;float lastFocus,lastX,downX,downY;boolean multi,dragging;final int slop;
-        Plot(MainActivity a,long first,long last,int low,int high,ArrayList<VoltageSamples.Point> points,ArrayList<TimelinePanel.Segment> power){
-            super(a);this.a=a;this.first=first;this.last=last;this.low=low;this.high=high;this.points=points;zoom=a.timelineZoom;
-            coverage=power;
-            double min=low,max=high;for(VoltageSamples.Point p:points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);}
+        Plot(MainActivity a,long first,long last,ArrayList<Series> series){
+            super(a);this.a=a;this.first=first;this.last=last;this.series=series;zoom=a.timelineZoom;
+            double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY;for(Series item:series){min=Math.min(min,item.low);max=Math.max(max,item.high);for(VoltageSamples.Point p:item.points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);}}
             double span=Math.max(20,max-min);step=span<=60?10:span<=120?20:span<=300?50:100;minY=Math.max(0,Math.floor((min-step/2)/step)*step);maxY=Math.ceil((max+step/2)/step)*step;
             slop=ViewConfiguration.get(a).getScaledTouchSlop();setContentDescription("Графік напруги в вольтах, нижній і верхній пороги. Масштаб двома пальцями.");
             pinch=new ScaleGestureDetector(a,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScaleBegin(ScaleGestureDetector d){lastFocus=d.getFocusX();return true;}@Override public boolean onScale(ScaleGestureDetector d){zoom.pan((d.getFocusX()-lastFocus)/width());zoom.zoom(d.getScaleFactor(),Math.max(0,Math.min(1,(d.getFocusX()-left())/width())));lastFocus=d.getFocusX();invalidate();return true;}});pinch.setQuickScaleEnabled(false);
@@ -73,9 +82,10 @@ final class VoltageGraph {
         @Override protected void onDraw(Canvas c){
             float l=left(),r=right(),t=top(),b=bottom();if(r<=l||b<=t)return;paint.setTextSize(a.dp(10));paint.setTextAlign(Paint.Align.RIGHT);
             for(double v=minY;v<=maxY+.001;v+=step){horizontal(c,v,0xff294662,false);paint.setColor(a.MUTED);c.drawText(Integer.toString((int)v),l-a.dp(5),y(v)+a.dp(3),paint);}
-            c.save();c.clipRect(l,t,r,b);horizontal(c,low,LOW_COLOR,true);horizontal(c,high,HIGH_COLOR,true);
+            c.save();c.clipRect(l,t,r,b);for(Series item:series){horizontal(c,item.low,item.color,true);horizontal(c,item.high,item.color,true);}
             // No smoothing: retain actual mean and min/max at every observed bucket.
-            paint.setColor(LINE);paint.setStrokeCap(Paint.Cap.ROUND);
+            for(Series item:series){ArrayList<VoltageSamples.Point> points=item.points;List<TimelinePanel.Segment> coverage=item.power;
+            paint.setColor(item.color);paint.setStrokeCap(Paint.Cap.ROUND);
             for(int i=0;i<points.size();i++){
                 VoltageSamples.Point p=points.get(i);float px=x(p.time());
                 boolean before=i>0&&joinable(points.get(i-1),p,coverage);
@@ -85,6 +95,7 @@ final class VoltageGraph {
                 if(before){VoltageSamples.Point prev=points.get(i-1);c.drawLine(x(prev.time()),y(prev.mean()),px,y(p.mean()),paint);}
                 // An isolated real observation is still visible, without round point markers.
                 if(!before&&!after)c.drawLine(px-a.dp(2),y(p.mean()),px+a.dp(2),y(p.mean()),paint);
+            }
             }
             paint.setStrokeCap(Paint.Cap.BUTT);
             c.restore();paint.setColor(a.MUTED);paint.setStrokeWidth(a.dp(1));c.drawLine(l,b,r,b,paint);paint.setTextAlign(Paint.Align.CENTER);

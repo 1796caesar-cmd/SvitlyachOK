@@ -46,8 +46,8 @@ final class VoltageSamples extends SQLiteOpenHelper {
         double mean(){return total/count;}
     }
     /** Use integer minute buckets; preserve extrema even on the weekly/monthly graph. */
-    static ArrayList<Point> read(Context c,long from,long to,int bucketMinutes){
-        ArrayList<Point> list=new ArrayList<>();String device=Store.prefs(c).getString("device_id","");if(device.isEmpty()||to<=from)return list;
+    static ArrayList<Point> read(Context c,String device,long from,long to,int bucketMinutes){
+        ArrayList<Point> list=new ArrayList<>();if(device.isEmpty()||to<=from)return list;
         String step=Integer.toString(Math.max(1,bucketMinutes));
         try(Cursor r=get(c).getReadableDatabase().rawQuery("SELECT MIN(first_t),MAX(last_t),MIN(lo),MAX(hi),SUM(total),SUM(n) FROM samples WHERE device=? AND minute>=? AND minute<? GROUP BY minute/CAST(? AS INTEGER) ORDER BY MIN(first_t)",new String[]{device,Long.toString(from/60000L),Long.toString((to+59999L)/60000L),step})){
             while(r.moveToNext()){long n=r.getLong(5);if(n>0)list.add(new Point(r.getLong(0),r.getLong(1),r.getDouble(2),r.getDouble(3),r.getDouble(4),n));}

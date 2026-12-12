@@ -14,46 +14,49 @@ final class Voltage {
     static int interval(Context c){int n=Store.prefs(c).getInt(INTERVAL,DEFAULT_INTERVAL);for(int v:INTERVALS)if(v==n)return n;return DEFAULT_INTERVAL;}
     static String intervalLabel(int n){switch(n){case 0:return "Вручну та через MQTT";case 10:return "10 секунд";case 30:return "30 секунд";case 60:return "1 хвилина";case 120:return "2 хвилини";case 300:return "5 хвилин";case 600:return "10 хвилин";default:return "30 секунд";}}
     static final int DEFAULT_LOW=207, DEFAULT_HIGH=253, UNKNOWN=-2;
-    static int low(Context c){return Store.prefs(c).getInt(LOW,DEFAULT_LOW);}
-    static int high(Context c){return Store.prefs(c).getInt(HIGH,DEFAULT_HIGH);}
+    static synchronized void migrate(Context c){SharedPreferences p=Store.prefs(c);if(p.getBoolean("voltage_multi_migrated",false))return;String id=Sockets.primary(c);if(id.isEmpty())return;SharedPreferences.Editor ed=p.edit();Map<String,?> all=p.getAll();for(String base:new String[]{ENABLED,LOW,HIGH,HISTORY,VALUE,TIME,ZONE,DEVICE,RECEIVED,LAST_TIMED}){Object v=all.get(base);String k=Sockets.key(id,base);if(p.contains(k))continue;if(v instanceof String)ed.putString(k,(String)v);else if(v instanceof Integer)ed.putInt(k,(Integer)v);else if(v instanceof Long)ed.putLong(k,(Long)v);else if(v instanceof Float)ed.putFloat(k,(Float)v);else if(v instanceof Boolean)ed.putBoolean(k,(Boolean)v);}ed.putBoolean("voltage_multi_migrated",true).apply();}
+    static String key(Context c,String id,String base){migrate(c);return Sockets.key(id,base);}
+    static int low(Context c){return low(c,Sockets.primary(c));}
+    static int high(Context c){return high(c,Sockets.primary(c));}
+    static int low(Context c,String id){return Store.prefs(c).getInt(key(c,id,LOW),DEFAULT_LOW);}
+    static int high(Context c,String id){return Store.prefs(c).getInt(key(c,id,HIGH),DEFAULT_HIGH);}
+    static boolean enabled(Context c,String id){return Store.prefs(c).getBoolean(key(c,id,ENABLED),true);}
+    static long received(Context c,String id){return Store.prefs(c).getLong(key(c,id,RECEIVED),0);}
     static int zone(double v,int low,int high){return v<low?-1:v>high?1:0;}
     static String format(double v){return String.format(new Locale("uk","UA"),"%.1f В",v);}
     static String title(int z){return z<0?"⚠ Знижена напруга":z>0?"⚠ Підвищена напруга":"✓ Напруга в нормі";}
-    static void reset(SharedPreferences.Editor ed,boolean history){ed.remove(VALUE).remove(TIME).remove(RECEIVED).remove(LAST_TIMED).remove(ZONE).remove(DEVICE);if(history)ed.remove(HISTORY);}
-    static synchronized void unavailable(Context c){SharedPreferences p=Store.prefs(c);if(p.contains(VALUE)||p.contains(ZONE))p.edit().remove(VALUE).remove(TIME).remove(RECEIVED).remove(LAST_TIMED).remove(ZONE).apply();}
-    static double value(Context c){SharedPreferences p=Store.prefs(c);return p.getString("device_id","").equals(p.getString(DEVICE,"?"))?p.getFloat(VALUE,Float.NaN):Double.NaN;}
-    static final class Event {final long time;final double volts;final int zone,limit;Event(long t,double v,int z,int l){time=t;volts=v;zone=z;limit=l;}}
-    static synchronized ArrayList<Event> events(Context c){ArrayList<Event> list=new ArrayList<>();try{JSONArray arr=new JSONArray(Store.prefs(c).getString(HISTORY,"[]"));for(int i=0;i<arr.length();i++){JSONObject e=arr.getJSONObject(i);list.add(new Event(e.getLong("t"),e.getDouble("v"),e.getInt("z"),e.optInt("limit")));}}catch(JSONException ignored){}return list;}
+    static synchronized void unavailable(Context c){unavailable(c,Sockets.primary(c));}
+    static synchronized void unavailable(Context c,String id){SharedPreferences p=Store.prefs(c);String k=key(c,id,VALUE);if(p.contains(k)||p.contains(key(c,id,ZONE)))p.edit().remove(k).remove(key(c,id,TIME)).remove(key(c,id,RECEIVED)).remove(key(c,id,LAST_TIMED)).remove(key(c,id,ZONE)).apply();}
+    static synchronized void clearCurrent(Context c){for(Sockets.Device d:Sockets.all(c)){SharedPreferences.Editor ed=Store.prefs(c).edit();for(String k:new String[]{VALUE,TIME,RECEIVED,LAST_TIMED})ed.remove(key(c,d.id,k));ed.apply();}}
+    static double value(Context c){return value(c,Sockets.primary(c));}
+    static double value(Context c,String id){SharedPreferences p=Store.prefs(c);return id.equals(p.getString(key(c,id,DEVICE),"?"))?p.getFloat(key(c,id,VALUE),Float.NaN):Double.NaN;}
+    static final class Event {final String id;final long time;final double volts;final int zone,limit;Event(String i,long t,double v,int z,int l){id=i;time=t;volts=v;zone=z;limit=l;}}
+    static synchronized ArrayList<Event> events(Context c,String id){ArrayList<Event> list=new ArrayList<>();try{JSONArray arr=new JSONArray(Store.prefs(c).getString(key(c,id,HISTORY),"[]"));for(int i=0;i<arr.length();i++){JSONObject e=arr.getJSONObject(i);list.add(new Event(id,e.getLong("t"),e.getDouble("v"),e.getInt("z"),e.optInt("limit")));}}catch(JSONException ignored){}return list;}
+    static synchronized ArrayList<Event> events(Context c){ArrayList<Event> list=new ArrayList<>();for(Sockets.Device d:Sockets.all(c))list.addAll(events(c,d.id));list.sort(Comparator.comparingLong(e->e.time));return list;}
     static synchronized boolean sample(Context c,String id,double v,long t,boolean alert,boolean snapshot){
         if(!Double.isFinite(v)||v<=0||v>500)return false;
-        SharedPreferences p=Store.prefs(c);if(!p.getBoolean("monitor_enabled",false)||!id.equals(p.getString("device_id","")))return false;
-        boolean same=id.equals(p.getString(DEVICE,""));long previousTime=same?p.getLong(LAST_TIMED,p.getLong(TIME,0)):0;
+        SharedPreferences p=Store.prefs(c);if(!p.getBoolean("monitor_enabled",false)||Sockets.get(c,id)==null)return false;
+        boolean same=id.equals(p.getString(key(c,id,DEVICE),""));long previousTime=same?p.getLong(key(c,id,LAST_TIMED),p.getLong(key(c,id,TIME),0)):0;
         long received=System.currentTimeMillis();
         if(t>0&&t<previousTime)return false;
-        // A REST value without a measurement timestamp may refresh the display, but
-        // must not reset the MQTT ordering watermark or trigger threshold alerts.
-        if(t>0&&t==previousTime&&same&&Float.compare(p.getFloat(VALUE,Float.NaN),(float)v)==0&&(!alert||p.contains(ZONE))){
-            p.edit().putLong(RECEIVED,received).apply();
-            // A successful cloud snapshot is an observation even if its device timestamp is unchanged.
-            // Do not fill missing minutes with cached readings or duplicate MQTT messages.
+        if(t>0&&t==previousTime&&same&&Float.compare(p.getFloat(key(c,id,VALUE),Float.NaN),(float)v)==0&&(!alert||p.contains(key(c,id,ZONE)))){
+            p.edit().putLong(key(c,id,RECEIVED),received).apply();
             if(snapshot&&fresh(t,received))VoltageSamples.recordIfMissing(c,id,received,v);
             return true;
         }
-        int low=low(c),high=high(c),z=zone(v,low,high),old=same?p.getInt(ZONE,UNKNOWN):UNKNOWN;
-        SharedPreferences.Editor ed=p.edit().putString(DEVICE,id).putFloat(VALUE,(float)v).putLong(TIME,t).putLong(RECEIVED,received);
-        if(t>0)ed.putLong(LAST_TIMED,t);else if(!same)ed.remove(LAST_TIMED);
-        boolean enabled=p.getBoolean(ENABLED,true);
+        int low=low(c,id),high=high(c,id),z=zone(v,low,high),old=same?p.getInt(key(c,id,ZONE),UNKNOWN):UNKNOWN;
+        SharedPreferences.Editor ed=p.edit().putString(key(c,id,DEVICE),id).putFloat(key(c,id,VALUE),(float)v).putLong(key(c,id,TIME),t).putLong(key(c,id,RECEIVED),received);
+        if(t>0)ed.putLong(key(c,id,LAST_TIMED),t);else if(!same)ed.remove(key(c,id,LAST_TIMED));
+        boolean enabled=enabled(c,id);
         boolean changed=alert&&enabled&&old!=z&&(z!=0||old==1||old==-1);
-        if(alert)ed.putInt(ZONE,enabled?z:UNKNOWN);
-        if(changed){int limit=z<0?low:z>0?high:0;ArrayList<Event> list=events(c);list.add(new Event(t,v,z,limit));list.sort(Comparator.comparingLong(e->e.time));JSONArray arr=new JSONArray();for(Event e:list){try{arr.put(new JSONObject().put("t",e.time).put("v",e.volts).put("z",e.zone).put("limit",e.limit));}catch(JSONException ignored){}}ed.putString(HISTORY,arr.toString());}
+        if(alert)ed.putInt(key(c,id,ZONE),enabled?z:UNKNOWN);
+        if(changed){int limit=z<0?low:z>0?high:0;ArrayList<Event> list=events(c,id);list.add(new Event(id,t,v,z,limit));list.sort(Comparator.comparingLong(e->e.time));JSONArray arr=new JSONArray();for(Event e:list){try{arr.put(new JSONObject().put("t",e.time).put("v",e.volts).put("z",e.zone).put("limit",e.limit));}catch(JSONException ignored){}}ed.putString(key(c,id,HISTORY),arr.toString());}
         ed.apply();
-        // Store accepted telemetry independently of the threshold notification switch.
-        // REST responses without a timestamp are observations at receipt time.
         if(fresh(t,received)){
             VoltageSamples.record(c,id,Math.min(t>0?t:received,received),v);
             if(snapshot&&t>0)VoltageSamples.recordIfMissing(c,id,received,v);
         }
-        if(changed)PushService.notice(c,PushService.VOLTAGE,title(z),format(v)+(z<0?" · нижній поріг "+low+" В":z>0?" · верхній поріг "+high+" В":" · у межах "+low+"–"+high+" В"));
+        if(changed)PushService.notice(c,PushService.VOLTAGE,Sockets.name(c,id)+" · "+title(z),format(v)+(z<0?" · нижній поріг "+low+" В":z>0?" · верхній поріг "+high+" В":" · у межах "+low+"–"+high+" В"));
         return true;
     }
     private static boolean fresh(long t,long received){return t<=0||(t<=received+60000L&&received-t<=300000L);}
