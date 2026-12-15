@@ -18,9 +18,9 @@ final class TimelinePanel {
     static void writeMark(Context c,ArrayList<Mark> a,boolean live,long now){a.add(new Mark(now,live));JSONArray arr=new JSONArray();for(Mark m:a)try{arr.put(new JSONObject().put("t",m.t).put("live",m.live));}catch(Exception ignored){}Store.prefs(c).edit().putString(KEY,arr.toString()).apply();}
     static final class Segment {long from,to;int color;Segment(long f,long t,int c){from=f;to=t;color=c;}}
     static ArrayList<Segment> segments(List<Store.Event> e,List<Mark> m,long start,long end,long now){TreeSet<Long> points=new TreeSet<>();points.add(start);points.add(end);if(now>start&&now<end)points.add(now);for(Store.Event v:e)if(v.time>start&&v.time<end)points.add(v.time);for(Mark v:m)if(v.t>start&&v.t<end)points.add(v.t);ArrayList<Segment> r=new ArrayList<>();Long from=null;int ei=0,mi=0;Boolean online=null,live=null;for(long to:points){if(from!=null){while(ei<e.size()&&e.get(ei).time<=from)online=e.get(ei++).online;while(mi<m.size()&&m.get(mi).t<=from)live=m.get(mi++).live;int color=from>=now?FUTURE:online==null||Boolean.FALSE.equals(live)?UNKNOWN:online?ON:OFF;Segment prev=r.isEmpty()?null:r.get(r.size()-1);if(prev!=null&&prev.color==color)prev.to=to;else r.add(new Segment(from,to,color));}from=to;}return r;}
-    // Presentation only: preserve all recorded coverage and measured totals.
+    // Shared inferred timeline for outage statistics; raw coverage remains unchanged for energy measurements.
     static final long SHORT_GAP=5*60*1000L;
-    static ArrayList<Segment> displaySegments(List<Store.Event> events,List<Mark> marks,long start,long end,long now){
+    static ArrayList<Segment> statisticsSegments(List<Store.Event> events,List<Mark> marks,long start,long end,long now){
         ArrayList<Segment> raw=segments(events,marks,start-SHORT_GAP,end+SHORT_GAP,now);
         ArrayList<Segment> result=new ArrayList<>();
         for(int i=0;i<raw.size();i++){
@@ -36,6 +36,18 @@ final class TimelinePanel {
         }
         return result;
     }
+    // Count recorded OFF transitions (not monitoring interruptions). Durations use the same timeline as the graph.
+    static long[] outageStats(List<Store.Event> events,List<Mark> marks,long start,long end,long now){
+        long off=0,count=0,known=0;
+        if(end<=start)return new long[]{0,0,0};
+        for(Segment s:statisticsSegments(events,marks,start,end,now)){
+            long len=s.to-s.from;
+            if(s.color==ON||s.color==OFF)known+=len;
+            if(s.color==OFF)off+=len;
+        }
+        for(Store.Event e:events)if(!e.online&&e.time>=start&&e.time<Math.min(end,now))count++;
+        return new long[]{off,count,known};
+    }
     static final class Zoom {
         double scale=1,offset=0;
         void reset(){scale=1;offset=0;}
@@ -48,6 +60,13 @@ final class TimelinePanel {
     static long plus(long t,int days){Calendar c=cal(t);c.add(Calendar.DATE,days);return c.getTimeInMillis();}
     static String fmt(long t,String pattern){SimpleDateFormat f=new SimpleDateFormat(pattern,new Locale("uk","UA"));f.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));return f.format(new Date(t));}
     static String dur(long t){return t==0?"0 хв":MainActivity.shortDuration(t);}
+    // Round once after summing exact milliseconds; do not change energy-statistics formatting.
+    static String outageDuration(long t){
+        if(t<=0)return "0 хв";
+        long m=Math.round(t/60000.0);
+        if(m==0)return "менше 1 хв";
+        return m<60?m+" хв":(m/60)+" год"+(m%60==0?"":" "+(m%60)+" хв");
+    }
     static void show(MainActivity a){long now=System.currentTimeMillis(),today=dayStart(now);LinearLayout selector=a.horizontal();String[] labels={"День","Тиждень","Місяць"};for(int i=0;i<3;i++){final int j=i;TextView b=a.button(labels[i],a.period==i,()->{a.period=j;a.statOffset=0;a.timelineZoom.reset();a.render();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);selector.addView(b,lp);}a.add(a.body,selector,7);
         Calendar c=cal(today);if(a.period==0)c.add(Calendar.DATE,a.statOffset);else if(a.period==1){c.add(Calendar.DATE,-(c.get(Calendar.DAY_OF_WEEK)+5)%7);c.add(Calendar.DATE,a.statOffset*7);}else{c.set(Calendar.DAY_OF_MONTH,1);c.add(Calendar.MONTH,a.statOffset);}long first=c.getTimeInMillis();int count=a.period==0?1:a.period==1?7:c.getActualMaximum(Calendar.DAY_OF_MONTH);long last=plus(first,count-1);
         LinearLayout nav=a.horizontal();nav.addView(a.button("‹",false,()->{a.statOffset--;a.timelineZoom.reset();a.render();}),new LinearLayout.LayoutParams(a.dp(48),-2));TextView title=a.text(a.period==0?fmt(first,"dd MMMM yyyy"):fmt(first,"dd.MM")+" – "+fmt(last,"dd.MM.yyyy"),16,a.WHITE,true);a.center(title);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView next=a.button("›",false,()->{if(a.statOffset<0){a.statOffset++;a.timelineZoom.reset();a.render();}});next.setEnabled(a.statOffset<0);next.setAlpha(a.statOffset<0?1f:.4f);nav.addView(next,new LinearLayout.LayoutParams(a.dp(48),-2));a.add(a.body,nav,8);
@@ -57,9 +76,9 @@ final class TimelinePanel {
         a.add(card,a.text("Два пальці — масштаб · подвійний дотик — скинути",12,a.MUTED,false),4);
         ArrayList<Bar> bars=new ArrayList<>();
         long on=0,off=0,unknown=0,longest=0;int outages=0;ArrayList<Segment> daily=null;
-        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=segments(events,marks,day,end,now);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}for(Store.Event event:events)if(!event.online&&event.time>=day&&event.time<Math.min(end,now))outages++;TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+dur(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);Bar planBar=new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0,bars);bars.add(planBar);a.add(card,planBar,2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,displaySegments(events,marks,day,end,now),day,end,now,a.period==0,bars);bars.add(bar);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.timelineZoom.reset();a.render();});}else daily=ss;}
-        LinearLayout totals=a.tile(a.body,false);totals.addView(a.text("Світло було: "+dur(on),19,a.YELLOW,true));a.add(totals,a.text("Світла не було: "+dur(off),19,a.WHITE,true),7);a.add(totals,a.text("Відключень за подіями: "+outages,13,a.MUTED,false),6);if(unknown>0)a.add(totals,a.text("Без підтверджених даних: "+dur(unknown)+" (не входить у підсумки)",12,a.MUTED,false),4);if(daily!=null){LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;for(Segment v:daily)if(v.color==OFF){any=true;a.add(list,a.text(fmt(v.from,"HH:mm")+" – "+(v.to==plus(first,1)?"24:00":fmt(v.to,"HH:mm"))+"   ·   "+dur(v.to-v.from),16,a.YELLOW,true),7);}if(!any)a.add(list,a.text("Немає зафіксованих відключень",14,a.MUTED,false),6);a.add(list,a.text("Найдовший відомий інтервал: "+dur(longest),14,a.WHITE,false),7);}
-        a.add(a.body,a.text("План — останній збережений графік; темний колір включає можливі відключення за графіком. Порожня ділянка — немає даних. Короткі розриви до 5 хв між однаковими статусами згладжено лише на смужці; підсумки та історія не змінені. Час за статусом розетки може відрізнятись від фактичного.",12,a.MUTED,false),10);
+        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=statisticsSegments(events,marks,day,end,now);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}for(Store.Event event:events)if(!event.online&&event.time>=day&&event.time<Math.min(end,now))outages++;TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+outageDuration(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);Bar planBar=new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0,bars);bars.add(planBar);a.add(card,planBar,2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,ss,day,end,now,a.period==0,bars);bars.add(bar);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.timelineZoom.reset();a.render();});}else daily=ss;}
+        LinearLayout totals=a.tile(a.body,false);totals.addView(a.text("Світло було: "+outageDuration(on),19,a.YELLOW,true));a.add(totals,a.text("Світла не було: "+outageDuration(off),19,a.WHITE,true),7);a.add(totals,a.text("Відключень за подіями: "+outages,13,a.MUTED,false),6);if(unknown>0)a.add(totals,a.text("Без підтверджених даних: "+outageDuration(unknown)+" (не входить у підсумки)",12,a.MUTED,false),4);if(daily!=null){LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;for(Segment v:daily)if(v.color==OFF){any=true;a.add(list,a.text(fmt(v.from,"HH:mm")+" – "+(v.to==plus(first,1)?"24:00":fmt(v.to,"HH:mm"))+"   ·   "+outageDuration(v.to-v.from),16,a.YELLOW,true),7);}if(!any)a.add(list,a.text("Немає зафіксованих відключень",14,a.MUTED,false),6);a.add(list,a.text("Найдовший відомий інтервал: "+outageDuration(longest),14,a.WHITE,false),7);}
+        a.add(a.body,a.text("План — останній збережений графік; темний колір включає можливі відключення за графіком. Порожня ділянка — немає даних. Прогалини зв’язку до 5 хв між однаковими статусами об’єднано на графіку, у підсумках і списку відключень. Підтверджене повернення світла не об’єднується. Час за статусом розетки може відрізнятись від фактичного.",12,a.MUTED,false),10);
     }
     static class Bar extends View {
         final MainActivity a;final List<Segment> ss;final List<Bar> peers;final long first,last,now;final boolean detail;
