@@ -57,17 +57,17 @@ final class SecondaryVoltage {
     }
     synchronized void message(JSONObject m,JSONObject data){
         if(stopped)return;
-        if(m.optInt("protocol")==4){String id=data.optString("devId");if(!active(id)||offline.contains(id))return;long t=stamp(data,m.optLong("t",System.currentTimeMillis()));if(t<onlineChange.getOrDefault(id,0L))return;Voltage.Decoder d=decoders.get(id);if(d==null)return;if(!d.report(service,id,data.opt("status"),t,true))d.report(service,id,data.opt("dps"),t,true);return;}
+        if(m.optInt("protocol")==4){String id=data.optString("devId");if(!active(id)||offline.contains(id))return;long t=stamp(data,m.optLong("t",System.currentTimeMillis()));if(t<onlineChange.getOrDefault(id,0L))return;Voltage.Decoder d=decoders.get(id);if(d==null)return;d.reportPair(service,id,data.opt("status"),data.opt("dps"),t,true);return;}
         JSONObject biz=data.optJSONObject("bizData");if(biz==null)return;String id=biz.optString("devId"),code=data.optString("bizCode");if(!active(id))return;
         boolean on="online".equals(code)||"deviceOnline".equals(code),off="offline".equals(code)||"deviceOffline".equals(code);if(!on&&!off)return;
-        long t=stamp(biz,data.optLong("t",data.optLong("ts",m.optLong("t",0))));if(t<onlineChange.getOrDefault(id,0L))return;onlineChange.put(id,t);if(off){offline.add(id);Voltage.unavailable(service,id);}else{offline.remove(id);REQUEST.incrementAndGet();}
+        long t=stamp(biz,data.optLong("t",data.optLong("ts",m.optLong("t",0))));if(t<onlineChange.getOrDefault(id,0L))return;onlineChange.put(id,t);if(off){offline.add(id);Power.invalidate(service,id,t,false);Voltage.unavailable(service,id);}else{offline.remove(id);REQUEST.incrementAndGet();}
     }
     synchronized void accept(Sockets.Device d,JSONObject device,long started){
-        if(!active(d.id)||onlineChange.getOrDefault(d.id,0L)>started||Voltage.received(service,d.id)>started)return;
+        if(!active(d.id)||onlineChange.getOrDefault(d.id,0L)>started||Math.max(Voltage.received(service,d.id),Power.received(service,d.id))>started)return;
         if(!(device.opt("online") instanceof Boolean))return;
         if(!device.optBoolean("online")){offline.add(d.id);Voltage.unavailable(service,d.id);return;}
         offline.remove(d.id);Voltage.Decoder decoder=decoders.get(d.id);if(decoder==null)return;
-        if(!decoder.report(service,d.id,device.opt("status"),System.currentTimeMillis(),false))decoder.report(service,d.id,device.opt("dps"),System.currentTimeMillis(),false);
+        decoder.reportPair(service,d.id,device.opt("status"),device.opt("dps"),System.currentTimeMillis(),false);
     }
     void poll(){try{
         if(stopped||!Store.prefs(service).getBoolean("monitor_enabled",false))return;

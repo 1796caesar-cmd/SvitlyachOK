@@ -26,8 +26,8 @@ final class Voltage {
     static String format(double v){return String.format(new Locale("uk","UA"),"%.1f В",v);}
     static String title(int z){return z<0?"⚠ Знижена напруга":z>0?"⚠ Підвищена напруга":"✓ Напруга в нормі";}
     static synchronized void unavailable(Context c){unavailable(c,Sockets.primary(c));}
-    static synchronized void unavailable(Context c,String id){SharedPreferences p=Store.prefs(c);String k=key(c,id,VALUE);if(p.contains(k)||p.contains(key(c,id,ZONE)))p.edit().remove(k).remove(key(c,id,TIME)).remove(key(c,id,RECEIVED)).remove(key(c,id,LAST_TIMED)).remove(key(c,id,ZONE)).apply();}
-    static synchronized void clearCurrent(Context c){for(Sockets.Device d:Sockets.all(c)){SharedPreferences.Editor ed=Store.prefs(c).edit();for(String k:new String[]{VALUE,TIME,RECEIVED,LAST_TIMED})ed.remove(key(c,d.id,k));ed.apply();}}
+    static synchronized void unavailable(Context c,String id){Power.invalidate(c,id,System.currentTimeMillis(),false);SharedPreferences p=Store.prefs(c);String k=key(c,id,VALUE);if(p.contains(k)||p.contains(key(c,id,ZONE)))p.edit().remove(k).remove(key(c,id,TIME)).remove(key(c,id,RECEIVED)).remove(key(c,id,LAST_TIMED)).remove(key(c,id,ZONE)).apply();}
+    static synchronized void clearCurrent(Context c){Power.reset(c);for(Sockets.Device d:Sockets.all(c)){SharedPreferences.Editor ed=Store.prefs(c).edit();for(String k:new String[]{VALUE,TIME,RECEIVED,LAST_TIMED})ed.remove(key(c,d.id,k));ed.apply();}}
     static double value(Context c){return value(c,Sockets.primary(c));}
     static double value(Context c,String id){SharedPreferences p=Store.prefs(c);return id.equals(p.getString(key(c,id,DEVICE),"?"))?p.getFloat(key(c,id,VALUE),Float.NaN):Double.NaN;}
     static final class Event {final String id;final long time;final double volts;final int zone,limit;Event(String i,long t,double v,int z,int l){id=i;time=t;volts=v;zone=z;limit=l;}}
@@ -62,10 +62,16 @@ final class Voltage {
     private static boolean fresh(long t,long received){return t<=0||(t<=received+60000L&&received-t<=300000L);}
     /** Tuya shares voltage as a scaled integer. Discover the DP rather than assuming DP 20. */
     static final class Decoder {
+        final Power.Decoder power=new Power.Decoder();
         int dp=-1,scale=1;String code="cur_voltage";
-        void configure(JSONObject strategy){if(strategy==null)return;JSONArray rows=strategy.optJSONArray("dpStatusRelationDTOS");if(rows==null)return;for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null||!("cur_voltage".equals(r.optString("statusCode"))||"cur_voltage".equals(r.optString("dpCode"))))continue;dp=r.optInt("dpId",-1);code=r.optString("dpCode","cur_voltage");try{Object d=r.opt("valueDesc");JSONObject desc=d instanceof JSONObject?(JSONObject)d:new JSONObject(String.valueOf(d));scale=Math.max(0,Math.min(6,desc.optInt("scale",1)));}catch(Exception ignored){}return;}}
+        void configure(JSONObject strategy){power.configure(strategy);if(strategy==null)return;JSONArray rows=strategy.optJSONArray("dpStatusRelationDTOS");if(rows==null)return;for(int i=0;i<rows.length();i++){JSONObject r=rows.optJSONObject(i);if(r==null||!("cur_voltage".equals(r.optString("statusCode"))||"cur_voltage".equals(r.optString("dpCode"))))continue;dp=r.optInt("dpId",-1);code=r.optString("dpCode","cur_voltage");try{Object d=r.opt("valueDesc");JSONObject desc=d instanceof JSONObject?(JSONObject)d:new JSONObject(String.valueOf(d));scale=Math.max(0,Math.min(6,desc.optInt("scale",1)));}catch(Exception ignored){}return;}}
         boolean match(String name){return "cur_voltage".equals(name)||code.equals(name)||(dp>=0&&Integer.toString(dp).equals(name));}
         double decode(Object raw){if(!(raw instanceof Number)&&!(raw instanceof String))return Double.NaN;try{double n=Double.parseDouble(raw.toString())/Math.pow(10,scale);return Double.isFinite(n)&&n>0&&n<=500?n:Double.NaN;}catch(NumberFormatException e){return Double.NaN;}}
+        boolean reportPair(Context c,String id,Object status,Object dps,long fallback,boolean alert){
+            boolean watts=power.report(c,id,status,fallback,alert)||power.report(c,id,dps,fallback,alert);
+            boolean volts=report(c,id,status,fallback,alert)||report(c,id,dps,fallback,alert);
+            return volts||(watts&&Double.isFinite(Power.value(c,id)));
+        }
         boolean report(Context c,String id,Object obj,long fallback,boolean alert){
             if(obj instanceof JSONArray){JSONArray a=(JSONArray)obj;boolean found=false;for(int i=0;i<a.length();i++)found=report(c,id,a.opt(i),fallback,alert)||found;return found;}
             if(!(obj instanceof JSONObject))return false;JSONObject o=(JSONObject)obj;

@@ -81,13 +81,13 @@ public class MonitorService extends Service {
     static synchronized boolean voltagePending(){if(voltageRequested.get()&&SystemClock.elapsedRealtime()-voltageRequestAt>60000L){voltageRequested.set(false);voltageResult="Немає зв’язку з Tuya";voltageFinishedAt=SystemClock.elapsedRealtime();}return voltageRequested.get()||voltageBusy;}
     static synchronized boolean beginVoltage(boolean automatic){voltagePending();if(voltageBusy)return false;if(!voltageRequested.getAndSet(false)&&!automatic)return false;voltageBusy=true;return true;}
     static synchronized void finishVoltage(String result){voltageResult=result;voltageFinishedAt=SystemClock.elapsedRealtime();voltageBusy=false;}
-    private boolean readVoltage(String id,JSONObject device,long now){return voltage.report(this,id,device.opt("status"),now,false)||voltage.report(this,id,device.opt("dps"),now,false);}
+    private boolean readVoltage(String id,JSONObject device,long now){return voltage.reportPair(this,id,device.opt("status"),device.opt("dps"),now,false);}
     private String acceptVoltageSnapshot(String id,JSONObject device,long requestedAt) throws Exception {
         if(!active(id))return "Моніторинг зупинено";
-        if(!device.getBoolean("online"))return "Розетка офлайн";
+        if(Math.max(Voltage.received(this,id),Power.received(this,id))>requestedAt)return "";
+        if(!device.getBoolean("online")){Power.invalidate(this,id,System.currentTimeMillis(),false);return "Розетка офлайн";}
         ArrayList<Store.Event> events=Store.events(this);
-        if(events.isEmpty()||!events.get(events.size()-1).online)return "Розетка офлайн";
-        if(Voltage.received(this,id)>requestedAt)return ""; // A newer MQTT or backup report arrived while REST was in flight.
+        if(events.isEmpty()||!events.get(events.size()-1).online)return "Розетка офлайн"; // A newer MQTT or backup report arrived while REST was in flight.
         return readVoltage(id,device,System.currentTimeMillis())?"":"Tuya не повернула нових даних напруги";
     }
     String shortTime(long t){return new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(t));}
@@ -182,7 +182,7 @@ public class MonitorService extends Service {
         ArrayList<Store.Event> a=Store.events(this);
         Store.Event last=a.isEmpty()?null:a.get(a.size()-1);
         if(last!=null&&(last.online==online||t<last.time))return;
-        if(!online)Voltage.unavailable(this);
+        if(!online){Power.invalidate(this,id,t,false);Voltage.unavailable(this);}
         Store.add(this,t,online,snapshot);
         if(last==null)return;
         String body=online?"Світла не було: "+((last.snapshot||snapshot)&&t-last.time>=60000L?"приблизно ":"")+outageDuration(t-last.time):"";
@@ -218,7 +218,7 @@ public class MonitorService extends Service {
                 if(data!=null){
                     if(m.optInt("protocol")==4&&id.equals(data.optString("devId"))){
                         ArrayList<Store.Event> readings=Store.events(this);
-                        if(!readings.isEmpty()&&readings.get(readings.size()-1).online){long t=m.optLong("t",System.currentTimeMillis());if(!voltage.report(this,id,data.opt("status"),t,true))voltage.report(this,id,data.opt("dps"),t,true);}
+                        if(!readings.isEmpty()&&readings.get(readings.size()-1).online){long t=m.optLong("t",System.currentTimeMillis());voltage.reportPair(this,id,data.opt("status"),data.opt("dps"),t,true);}
                     }
                     JSONObject biz=data.optJSONObject("bizData");String code=data.optString("bizCode");
                     boolean isOn="online".equals(code)||"deviceOnline".equals(code),isOff="offline".equals(code)||"deviceOffline".equals(code);
@@ -289,6 +289,7 @@ public class MonitorService extends Service {
         if(!stopped)stopSelf();}
     @Override public synchronized void onDestroy(){
         stopped=true;connected=false;visibleConnected=false;
+        Power.reset(this);
         if(networkCallback!=null){try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}
         scheduleExecutor.shutdownNow();secondary.stop();synchronized(retryLock){retryLock.notifyAll();}
         Store.prefs(this).edit().remove(MQTT_RETRY).remove(REST_RETRY).apply();voltageRequested.set(false);voltageBusy=false;voltageResult="";
