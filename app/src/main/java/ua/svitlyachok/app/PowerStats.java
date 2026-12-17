@@ -27,11 +27,13 @@ final class PowerStats {
         for(int i=0;i<devices.size();i+=2){LinearLayout row=a.horizontal();for(int j=i;j<Math.min(i+2,devices.size());j++){Sockets.Device d=devices.get(j);TextView button=a.button(d.name,d.id.equals(a.powerSocket),()->{a.powerSocket=d.id;if(a.contentScroll!=null)a.contentScroll.scrollTo(0,0);a.render();});button.setSingleLine(true);button.setTextSize(14);button.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);row.addView(button,lp);}a.add(a.body,row,5);}
         long end=Math.min(last,now);if(end<=first)return;
         ArrayList<Store.Event> events=Store.events(a);
-        ArrayList<TimelinePanel.Segment> segments=TimelinePanel.segments(events,TimelinePanel.marks(a),first,end,now);
+        Set<String> manual=ManualOutages.marked(a);
+        if(!Power.enabled(a))a.add(a.body,a.text("Моніторинг споживання вимкнено. Показано збережені дані.",13,a.MUTED,false),5);
+        ArrayList<TimelinePanel.Segment> segments=ManualOutages.overlay(TimelinePanel.segments(events,TimelinePanel.marks(a),first,end,now),ManualOutages.intervals(events,manual,now));
         ArrayList<PowerMath.Range> ranges=new ArrayList<>();for(TimelinePanel.Segment s:segments)ranges.add(new PowerMath.Range(s.from,s.to));
         ArrayList<PowerMath.Total> results=PowerMath.integrate(PowerSamples.read(a,a.powerSocket,first,end,now),ranges);
         PowerMath.Total on=new PowerMath.Total(),off=new PowerMath.Total(),unknown=new PowerMath.Total(),all=new PowerMath.Total();long onMs=0,offMs=0,unknownMs=0;
-        for(int i=0;i<segments.size();i++){TimelinePanel.Segment s=segments.get(i);PowerMath.Total r=results.get(i);all.merge(r);if(s.color==TimelinePanel.ON){on.merge(r);onMs+=s.to-s.from;}else if(s.color==TimelinePanel.OFF){off.merge(r);offMs+=s.to-s.from;}else{unknown.merge(r);unknownMs+=s.to-s.from;}}
+        for(int i=0;i<segments.size();i++){TimelinePanel.Segment s=segments.get(i);PowerMath.Total r=results.get(i);all.merge(r);if(s.color==TimelinePanel.ON||s.color==ManualOutages.COLOR){on.merge(r);onMs+=s.to-s.from;}else if(s.color==TimelinePanel.OFF){off.merge(r);offMs+=s.to-s.from;}else{unknown.merge(r);unknownMs+=s.to-s.from;}}
         section(a,"Загальне споживання · "+Sockets.name(a,a.powerSocket),all,end-first);
         section(a,"☀ Період зі світлом",on,onMs);
         section(a,"☾ Період без світла",off,offMs);
@@ -39,7 +41,7 @@ final class PowerStats {
         LinearLayout heading=a.tile(a.body,false);heading.addView(a.text("Окремі відключення",18,a.WHITE,true));
         // Group coverage fragments belonging to the same OFF event. Never classify unknown fragments as outages.
         ArrayList<Outage> outages=new ArrayList<>();
-        for(int i=0;i<events.size();i++){Store.Event e=events.get(i);if(e.online)continue;long stop=i+1<events.size()?events.get(i+1).time:now;long f=Math.max(first,e.time),t=Math.min(end,stop);if(t>f)outages.add(new Outage(f,t,i+1==events.size()&&end==now));}
+        for(int i=0;i<events.size();i++){Store.Event e=events.get(i);if(e.online||ManualOutages.isMarked(manual,events,i))continue;long stop=i+1<events.size()?events.get(i+1).time:now;long f=Math.max(first,e.time),t=Math.min(end,stop);if(t>f)outages.add(new Outage(f,t,i+1==events.size()&&end==now));}
         int oi=0;for(int i=0;i<segments.size();i++){TimelinePanel.Segment s=segments.get(i);if(s.color!=TimelinePanel.OFF)continue;while(oi<outages.size()&&outages.get(oi).to<=s.from)oi++;if(oi<outages.size()){Outage o=outages.get(oi);if(o.from<=s.from&&o.to>=s.to)o.total.merge(results.get(i));}}
         if(outages.isEmpty())a.add(heading,a.text("Немає зафіксованих відключень",14,a.MUTED,false),6);
         for(int i=outages.size()-1;i>=0;i--){Outage o=outages.get(i);LinearLayout card=a.tile(a.body,false);String left=TimelinePanel.fmt(o.from,a.period==0?"HH:mm":"dd.MM HH:mm");String right=o.ongoing?"триває":TimelinePanel.fmt(o.to,a.period==0?"HH:mm":"dd.MM HH:mm");if(a.period==0&&o.to==last)right="24:00";card.addView(a.text(left+" – "+right+" · "+duration(o.to-o.from),16,a.WHITE,true));values(a,card,o.total,o.to-o.from);}
