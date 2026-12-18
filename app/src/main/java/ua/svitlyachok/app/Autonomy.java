@@ -3,6 +3,9 @@ package ua.svitlyachok.app;
 import android.app.*;
 import android.content.SharedPreferences;
 import android.graphics.*;
+import android.graphics.drawable.*;
+import android.text.InputFilter;
+import android.view.inputmethod.EditorInfo;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
@@ -109,11 +112,113 @@ final class Autonomy {
         toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on&&a.page==4)a.page=0;a.render();});
         if(enabled(a)){int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);}
     }
+    /** A local modal using the same raised blue tiles and yellow action as the main screen. */
+    private static final class Modal {
+        final MainActivity a;final Dialog dialog;final LinearLayout panel;final TextView error;
+        Modal(MainActivity a,String title){
+            this.a=a;
+            dialog=new Dialog(a);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            panel=a.vertical();panel.setPadding(a.dp(16),a.dp(17),a.dp(16),a.dp(14));
+            a.raised(panel,false,false);panel.setFocusableInTouchMode(true);
+            panel.addView(a.text(title,20,a.WHITE,true));
+            error=a.text("",13,0xffff9a9a,false);error.setVisibility(View.GONE);
+            ScrollView scroll=new ScrollView(a);
+            scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
+            scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
+            dialog.setContentView(scroll);dialog.setCanceledOnTouchOutside(true);
+        }
+        void add(View view,int top){a.add(panel,view,top);}
+        void error(String text){error.setText(text);error.setVisibility(View.VISIBLE);error.announceForAccessibility(text);}
+        void actions(String positive,Runnable save){
+            add(error,5);
+            LinearLayout row=a.horizontal();
+            TextView cancel=a.button("Скасувати",false,dialog::dismiss),confirm=a.button(positive,true,save);
+            cancel.setTextSize(15);confirm.setTextSize(15);
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=a.dp(5);
+            row.addView(cancel,left);LinearLayout.LayoutParams right=new LinearLayout.LayoutParams(0,-2,1);right.leftMargin=a.dp(5);row.addView(confirm,right);
+            add(row,14);
+        }
+        void show(){
+            panel.requestFocus();
+            Window w=dialog.getWindow();
+            if(w!=null){w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);}
+            dialog.show();
+            w=dialog.getWindow();
+            if(w!=null){int width=Math.min(a.dp(420),a.getResources().getDisplayMetrics().widthPixels-a.dp(26));w.setLayout(Math.max(a.dp(200),width),-2);}
+        }
+    }
+    private static GradientDrawable fieldBackground(MainActivity a,boolean focus){
+        GradientDrawable g=new GradientDrawable();g.setColor(a.DARK);g.setCornerRadius(a.dp(12));g.setStroke(a.dp(focus?2:1),focus?a.YELLOW:a.EDGE);return g;
+    }
+    private static EditText numberField(MainActivity a,int digits,int size,String description){
+        EditText field=new EditText(a);
+        field.setId(View.generateViewId());field.setSingleLine(true);field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(digits)});
+        field.setTextColor(a.YELLOW);field.setHintTextColor(a.MUTED);field.setTextSize(size);field.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        field.setGravity(Gravity.CENTER);field.setPadding(a.dp(9),a.dp(5),a.dp(9),a.dp(5));field.setMinHeight(a.dp(54));field.setSelectAllOnFocus(true);field.setContentDescription(description);
+        StateListDrawable state=new StateListDrawable();state.addState(new int[]{android.R.attr.state_focused},fieldBackground(a,true));state.addState(new int[]{},fieldBackground(a,false));field.setBackground(state);
+        return field;
+    }
+    /** Scrollable native wheel, with the app's colors and no text-keyboard entry. */
+    private static final class TimeWheel extends NumberPicker {
+        TimeWheel(MainActivity a,int max,int selected,String description){
+            super(a);
+            setId(View.generateViewId());
+            setMinValue(0);setMaxValue(max);setFormatter(n->String.format(Locale.ROOT,"%02d",n));
+            setWrapSelectorWheel(true);setValue(selected);
+            setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            setContentDescription(description);
+            GradientDrawable band=new GradientDrawable();
+            band.setColor(0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
+            LayerDrawable background=new LayerDrawable(new Drawable[]{fieldBackground(a,false),band});
+            background.setLayerInset(1,a.dp(4),0,a.dp(4),0);
+            background.setLayerHeight(1,a.dp(43));
+            background.setLayerGravity(1,Gravity.FILL_HORIZONTAL|Gravity.CENTER_VERTICAL);
+            setBackground(background);
+            if(android.os.Build.VERSION.SDK_INT>=29){
+                setTextColor(a.YELLOW);
+                setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,25,a.getResources().getDisplayMetrics()));
+                setSelectionDividerHeight(0);
+            }else{
+                // On legacy Android the system paints the scrolling labels;
+                // color the visible center editor without private API/reflection.
+                for(int i=0;i<getChildCount();i++)if(getChildAt(i) instanceof EditText){
+                    EditText editor=(EditText)getChildAt(i);editor.setTextColor(a.YELLOW);editor.setTextSize(25);
+                }
+            }
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+            boolean handled=super.dispatchTouchEvent(event);
+            if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL||!handled)&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
+            return handled;
+        }
+    }
     private static void capacity(MainActivity a){
-        EditText field=new EditText(a);field.setInputType(InputType.TYPE_CLASS_NUMBER);field.setHint("Наприклад, 1024");
+        Modal modal=new Modal(a,"Ємність батареї");
+        modal.add(a.text("Номінальна ємність, Вт·год",14,a.MUTED,false),12);
+        EditText field=numberField(a,8,26,"Номінальна ємність у ват-годинах");field.setHint("1024");
         int stored=Store.prefs(a).getInt(CAP,0);if(stored>0)field.setText(String.valueOf(stored));
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Ємність батареї, Вт·год").setMessage("Для приблизної оцінки витрат енергії. Порожнє поле вимикає розрахунок у ватах.").setView(field).setNegativeButton("Скасувати",null).setPositiveButton("Зберегти",null).create();
-        dialog.setOnShowListener(x->dialog.getButton(-1).setOnClickListener(v->{try{String s=field.getText().toString().trim();int wh=s.isEmpty()?0:Integer.parseInt(s);if(wh<0||wh>10000000)throw new IllegalArgumentException();Store.prefs(a).edit().putInt(CAP,wh).apply();dialog.dismiss();a.render();}catch(IllegalArgumentException e){field.setError("Введіть коректну ємність");}}));dialog.show();
+        modal.add(field,6);
+        modal.add(a.text("Для приблизної оцінки витрат енергії. Порожнє поле вимикає розрахунок у ватах.",13,a.MUTED,false),9);
+        modal.actions("Зберегти",()->{try{String s=field.getText().toString().trim();int wh=s.isEmpty()?0:Integer.parseInt(s);if(wh<0||wh>10000000)throw new IllegalArgumentException();Store.prefs(a).edit().putInt(CAP,wh).apply();modal.dialog.dismiss();a.render();}catch(IllegalArgumentException e){modal.error("Введіть коректну ємність");}});
+        modal.show();
+    }
+    private static void chooseSeries(MainActivity a,List<String> keys,String selected,Map<String,ArrayList<Reading>> all,Map<String,AutonomySession> runs){
+        Modal modal=new Modal(a,"Історія серій замірів");LinearLayout list=a.vertical();
+        for(String id:keys){TextView choice=a.button(label(a,id,all.get(id),runs),id.equals(selected),()->{a.autonomySession=id;modal.dialog.dismiss();a.render();});choice.setTextSize(14);a.add(list,choice,7);}
+        ScrollView scroll=new ScrollView(a);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
+        // Keep the cancel button visible when many series are stored.
+        int height=Math.min(a.dp(300),a.dp(76)*Math.max(1,keys.size()));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height);lp.topMargin=a.dp(4);modal.panel.addView(scroll,lp);
+        modal.add(a.button("Скасувати",false,modal.dialog::dismiss),12);modal.show();
+    }
+    private static void delete(MainActivity a,Reading r){
+        Modal modal=new Modal(a,"Видалити замір?");
+        modal.add(a.text(a.date(r.time)+" · "+r.percent+"%",17,a.WHITE,true),12);
+        modal.actions("Видалити",()->{ArrayList<Reading> data=read(a);data.removeIf(x->x.id.equals(r.id));write(a,data,runs(a));modal.dialog.dismiss();a.render();});
+        modal.show();
     }
     static void home(MainActivity a){
         Map<String,AutonomySession> runs=runs(a);AutonomySession running=active(runs);
@@ -147,13 +252,12 @@ final class Autonomy {
         if(!all.containsKey(a.autonomySession))a.autonomySession=running!=null?running.id:all.keySet().iterator().next();
         ArrayList<String> keys=new ArrayList<>(all.keySet());
         String selected=a.autonomySession;ArrayList<Reading> readings=all.get(selected);AutonomySession series=runs.get(selected);
-        TextView choose=a.button(label(a,selected,readings,runs)+"  ▾",false,()->{
-            String[] labels=new String[keys.size()];for(int i=0;i<keys.size();i++)labels[i]=label(a,keys.get(i),all.get(keys.get(i)),runs);
-            new AlertDialog.Builder(a).setTitle("Історія серій замірів").setSingleChoiceItems(labels,keys.indexOf(selected),(d,i)->{a.autonomySession=keys.get(i);d.dismiss();a.render();}).setNegativeButton("Скасувати",null).show();
-        });choose.setTextSize(13);
+        TextView choose=a.button(label(a,selected,readings,runs)+"  ▾",false,()->chooseSeries(a,keys,selected,all,runs));choose.setTextSize(13);
         a.add(a.body,a.text("Серія замірів",15,a.WHITE,true),12);a.add(a.body,choose,5);
         if(running!=null&&!selected.equals(running.id))a.add(a.body,smallButton(a,"Показати поточну серію",()->{a.autonomySession=running.id;a.render();}),5);
-        if(series==null||!series.active()){
+        long lastDay=series!=null?series.to:readings.isEmpty()?0:readings.get(readings.size()-1).time;
+        ManualOutages.Interval legacy=interval(a,selected);if(series==null&&legacy!=null)lastDay=legacy.to;
+        if((series==null||!series.active())&&lastDay>=AutonomyTime.dayStart(System.currentTimeMillis(),TimeZone.getDefault())){
             a.add(a.body,smallButton(a,"+ Додати попередній замір до цієї серії",()->entry(a,Mode.ADD,null,selected)),6);
         }
         if(series!=null&&!series.active())a.add(a.body,a.text("Завершено: "+a.date(series.to)+" · "+duration(series.to-series.from),13,a.MUTED,false),6);
@@ -183,7 +287,7 @@ final class Autonomy {
             String desc=a.date(r.time)+" · "+r.percent+"%";
             if(i>0){Reading p=readings.get(i-1);double rr=AutonomyMath.rate(p.percent,r.percent,r.time-p.time);desc+="\n"+(r.percent>p.percent?"Заряд зріс":r.percent==p.percent?"Без змін":rateText(rr));}
             row.addView(a.text(desc,15,a.WHITE,false),new LinearLayout.LayoutParams(0,-2,1));
-            row.addView(smallButton(a,"✎",()->entry(a,Mode.EDIT,r,r.session)),new LinearLayout.LayoutParams(a.dp(44),-2));row.addView(smallButton(a,"×",()->new AlertDialog.Builder(a).setTitle("Видалити замір?").setMessage(a.date(r.time)+" · "+r.percent+"%").setNegativeButton("Скасувати",null).setPositiveButton("Видалити",(d,w)->{ArrayList<Reading> data=read(a);data.removeIf(x->x.id.equals(r.id));write(a,data,runs(a));a.render();}).show()),new LinearLayout.LayoutParams(a.dp(44),-2));a.add(history,row,7);
+            row.addView(smallButton(a,"✎",()->entry(a,Mode.EDIT,r,r.session)),new LinearLayout.LayoutParams(a.dp(44),-2));row.addView(smallButton(a,"×",()->delete(a,r)),new LinearLayout.LayoutParams(a.dp(44),-2));a.add(history,row,7);
         }
     }
     private static long scheduledEnd(MainActivity a,long now){
@@ -206,58 +310,66 @@ final class Autonomy {
         AutonomySession series=existing.get(target);
         if(mode==Mode.START&&active(existing)!=null){open(a,active(existing).id);return;}
         if(mode==Mode.FINISH&&(series==null||!series.active()))return;
-        LinearLayout form=new LinearLayout(a);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(a.dp(20),a.dp(8),a.dp(20),a.dp(6));
-        EditText field=new EditText(a);field.setInputType(InputType.TYPE_CLASS_NUMBER);field.setHint(mode==Mode.FINISH?"Необов’язково":"0–100");if(old!=null)field.setText(String.valueOf(old.percent));
-        TextView label=new TextView(a);label.setText(mode==Mode.START?"Початковий заряд, %":mode==Mode.FINISH?"Кінцевий заряд, % (необов’язково)":"Заряд, %");form.addView(label);form.addView(field);
-        Calendar chosen=Calendar.getInstance();
-        long initial=old!=null?old.time:System.currentTimeMillis();
-        chosen.setTimeInMillis(initial);chosen.set(Calendar.SECOND,0);chosen.set(Calendar.MILLISECOND,0);
-        Button day=new Button(a),time=new Button(a);form.addView(day);form.addView(time);
-        Runnable refresh=()->{
-            day.setText("Дата: "+new java.text.SimpleDateFormat("dd.MM.yyyy",UK).format(chosen.getTime()));
-            time.setText("Час: "+new java.text.SimpleDateFormat("HH:mm",UK).format(chosen.getTime()));
-        };
-        day.setOnClickListener(v->{DatePickerDialog picker=new DatePickerDialog(a,(p,y,m,d)->{chosen.set(y,m,d);refresh.run();},chosen.get(Calendar.YEAR),chosen.get(Calendar.MONTH),chosen.get(Calendar.DAY_OF_MONTH));picker.getDatePicker().setMaxDate(System.currentTimeMillis());picker.show();});
-        time.setOnClickListener(v->new TimePickerDialog(a,(p,h,m)->{chosen.set(Calendar.HOUR_OF_DAY,h);chosen.set(Calendar.MINUTE,m);refresh.run();},chosen.get(Calendar.HOUR_OF_DAY),chosen.get(Calendar.MINUTE),true).show());
-        refresh.run();
         String heading=mode==Mode.START?"Розпочати моніторинг":mode==Mode.FINISH?"Завершити моніторинг":mode==Mode.EDIT?"Змінити замір":"Додати замір";
-        if(mode==Mode.FINISH){TextView note=new TextView(a);note.setText("Можна завершити без нового заміру. Попередні показники залишаться в історії.");form.addView(note);}
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(heading).setView(form).setNegativeButton("Скасувати",null).setPositiveButton(mode==Mode.START?"Розпочати":mode==Mode.FINISH?"Завершити":"Зберегти",null).create();
-        dialog.setOnShowListener(x->dialog.getButton(-1).setOnClickListener(v->{
+        Modal modal=new Modal(a,heading);
+        String chargeLabel=mode==Mode.START?"Початковий заряд":mode==Mode.FINISH?"Кінцевий заряд (необов’язково)":"Заряд батареї";
+        modal.add(a.text(chargeLabel,14,a.MUTED,true),14);
+        EditText field=numberField(a,3,32,chargeLabel+", відсотки");
+        field.setHint(mode==Mode.FINISH?"—":"0–100");if(old!=null)field.setText(String.valueOf(old.percent));
+        LinearLayout pctRow=a.horizontal();
+        pctRow.addView(field,new LinearLayout.LayoutParams(0,a.dp(64),1));
+        TextView suffix=a.text("%",28,a.YELLOW,true);a.center(suffix);pctRow.addView(suffix,new LinearLayout.LayoutParams(a.dp(44),-2));
+        modal.add(pctRow,6);
+        Calendar initial=Calendar.getInstance();if(old!=null)initial.setTimeInMillis(old.time);
+        modal.add(a.text("Час заміру",14,a.MUTED,true),13);
+        TimeWheel hour=new TimeWheel(a,23,initial.get(Calendar.HOUR_OF_DAY),"Години");
+        TimeWheel minute=new TimeWheel(a,59,initial.get(Calendar.MINUTE),"Хвилини");
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        LinearLayout clock=a.horizontal();clock.addView(hour,new LinearLayout.LayoutParams(0,a.dp(132),1));
+        TextView colon=a.text(":",27,a.WHITE,true);a.center(colon);clock.addView(colon,new LinearLayout.LayoutParams(a.dp(24),-2));clock.addView(minute,new LinearLayout.LayoutParams(0,a.dp(132),1));
+        modal.add(clock,6);
+        if(mode==Mode.FINISH)modal.add(a.text("Можна завершити без нового заміру.",13,a.MUTED,false),9);
+        modal.actions(mode==Mode.START?"Розпочати":mode==Mode.FINISH?"Завершити":"Зберегти",()->{
             String value=field.getText().toString().trim();Integer percent=null;
             if(mode!=Mode.FINISH||!value.isEmpty()){
-                try{int p=Integer.parseInt(value);if(p<0||p>100)throw new NumberFormatException();percent=p;}catch(NumberFormatException e){field.setError("Введіть від 0 до 100");return;}
+                try{int p=Integer.parseInt(value);if(p<0||p>100)throw new NumberFormatException();percent=p;}catch(NumberFormatException e){modal.error("Введіть заряд від 0 до 100%");field.requestFocus();return;}
             }
-            long t=chosen.getTimeInMillis();if(t>System.currentTimeMillis()){message(a,"Час не може бути в майбутньому");return;}
+            long now=System.currentTimeMillis(),t;
+            try{
+                int h=hour.getValue(),m=minute.getValue();
+                // A new reading always belongs to today's date. Editing a stored
+                // reading does not move its day, including after midnight.
+                t=AutonomyTime.at(old==null?now:old.time,h,m,TimeZone.getDefault());
+            }catch(IllegalArgumentException e){modal.error("Вкажіть час у форматі 00:00–23:59");return;}
+            if(t>now){modal.error("Час не може бути в майбутньому");return;}
             ArrayList<Reading> data=read(a);LinkedHashMap<String,AutonomySession> current=runs(a);
             String id=target;
             if(mode==Mode.START){
-                if(active(current)!=null){message(a,"Спочатку завершіть поточний моніторинг");return;}
+                if(active(current)!=null){modal.error("Спочатку завершіть поточний моніторинг");return;}
                 id="run:"+UUID.randomUUID();current.put(id,new AutonomySession(id,t,0));
             }
             final String chosenId=id;AutonomySession run=current.get(chosenId);
             if(mode==Mode.FINISH){
-                if(run==null||!run.active()){message(a,"Цю серію вже завершено");return;}
+                if(run==null||!run.active()){modal.error("Цю серію вже завершено");return;}
                 long last=run.from;for(Reading r:data)if(r.session.equals(chosenId))last=Math.max(last,r.time);
-                try{current.put(chosenId,run.finish(t,last));}catch(IllegalArgumentException e){message(a,"Час завершення має бути не раніше останнього заміру");return;}
+                try{current.put(chosenId,run.finish(t,last));}catch(IllegalArgumentException e){modal.error("Час завершення має бути не раніше останнього заміру");return;}
             }else if(run!=null){
-                try{current.put(chosenId,run.include(t));}catch(IllegalArgumentException e){message(a,"Час заміру не може бути пізніше завершення серії");return;}
+                try{current.put(chosenId,run.include(t));}catch(IllegalArgumentException e){modal.error("Час заміру не може бути пізніше завершення серії");return;}
             }
             if(percent!=null){
                 boolean same=false;
                 for(Reading r:data)if(r.session.equals(chosenId)&&r.time/60000==t/60000&&(old==null||!r.id.equals(old.id))){
                     if(mode==Mode.FINISH&&r.percent==percent){same=true;break;}
-                    message(a,"На цей час уже є замір. Змініть його або виберіть інший час.");return;
+                    modal.error("На цей час уже є замір. Змініть його або виберіть інший час.");return;
                 }
                 if(!same){
                     if(old!=null)data.removeIf(r->r.id.equals(old.id));
                     data.add(new Reading(old==null?UUID.randomUUID().toString():old.id,chosenId,t,percent));
                 }
             }
-            write(a,data,current);a.autonomySession=chosenId;dialog.dismiss();a.render();
-        }));dialog.show();
+            write(a,data,current);a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
+        });modal.show();
     }
-    private static void message(MainActivity a,String message){Toast.makeText(a,message,Toast.LENGTH_LONG).show();}
     static final class BatteryGraph extends View {
         final MainActivity a;final List<Reading> rows;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         BatteryGraph(MainActivity a,List<Reading> rows){super(a);this.a=a;this.rows=rows;setContentDescription("Графік введених відсотків заряду за часом");setMinimumHeight(a.dp(145));}
