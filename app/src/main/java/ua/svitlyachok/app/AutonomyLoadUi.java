@@ -83,10 +83,16 @@ final class AutonomyLoadUi {
         long end=run!=null&&!run.active()?run.to:Long.MAX_VALUE;
         ArrayList<AutonomyComparison.Change> visible=new ArrayList<>();for(AutonomyComparison.Change c:changes)if(c.at<=end)visible.add(c);
         LinearLayout card=a.tile(a.body,false);card.addView(a.text("Навантаження серії",18,a.WHITE,true));
-        boolean known=false;
+        boolean historical=run==null||!run.active();
+        boolean multi=visible.size()>1;
         for(int i=0;i<visible.size();i++){
-            AutonomyComparison.Change ch=visible.get(i);known|=ch.load.known;
-            a.add(card,a.text(a.date(ch.at),12,a.MUTED,false),8);
+            AutonomyComparison.Change ch=visible.get(i);
+            if(historical&&multi){
+                LinearLayout row=a.horizontal();row.addView(a.text(a.date(ch.at),12,a.MUTED,false),new LinearLayout.LayoutParams(0,-2,1));
+                TextView edit=Autonomy.smallButton(a,"✎",()->editHistorical(a,selected,ch.at,ch.load,false));
+                edit.setContentDescription("Редагувати пристрої проміжку "+a.date(ch.at));
+                row.addView(edit,new LinearLayout.LayoutParams(a.dp(44),-2));a.add(card,row,5);
+            }else a.add(card,a.text(a.date(ch.at),12,a.MUTED,false),8);
             if(i>0&&visible.get(i-1).load.known&&ch.load.known){
                 AutonomyComparison.Load previous=visible.get(i-1).load;
                 for(Map.Entry<String,String> d:ch.load.devices.entrySet())if(!previous.devices.containsKey(d.getKey()))a.add(card,a.text("+ "+d.getValue(),14,0xff9ee8a5,true),2);
@@ -96,9 +102,14 @@ final class AutonomyLoadUi {
         }
         if(visible.isEmpty())a.add(card,a.text("Для цієї серії набір пристроїв не записаний.",13,a.MUTED,false),7);
         ArrayList<Autonomy.Reading> selectedReadings=readings.get(selected);
-        if(!known&&(run==null||!run.active())&&selectedReadings!=null&&!selectedReadings.isEmpty()){
-            long from=run==null?selectedReadings.get(0).time:Math.min(run.from,selectedReadings.get(0).time);
-            a.add(card,Autonomy.smallButton(a,"Задати пристрої старої серії",()->assign(a,selected,from)),7);
+        if(historical&&selectedReadings!=null&&!selectedReadings.isEmpty()){
+            if(AutonomyLoadEdit.canAssign(changes)){
+                long from=run==null?selectedReadings.get(0).time:Math.min(run.from,selectedReadings.get(0).time);
+                a.add(card,Autonomy.smallButton(a,"Задати пристрої старої серії",()->editHistorical(a,selected,from,null,true)),7);
+            }else if(!multi&&visible.size()==1){
+                AutonomyComparison.Change saved=visible.get(0);
+                a.add(card,Autonomy.smallButton(a,"Редагувати пристрої серії  ✎",()->editHistorical(a,selected,saved.at,saved.load,false)),7);
+            }
         }
         LinearLayout comparison=a.tile(a.body,false),heading=a.horizontal();
         heading.addView(a.text("Порівняння автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
@@ -124,17 +135,24 @@ final class AutonomyLoadUi {
         LinearLayout content=a.vertical();a.add(comparison,content,4);
         new Compare(a,content,refs,segments).render();
     }
-    private static void assign(MainActivity a,String id,long from){
+    private static void editHistorical(MainActivity a,String id,long from,AutonomyComparison.Load saved,boolean assign){
         ArrayList<AutonomyLoadStore.Device> devices=AutonomyLoadStore.profile(a);
-        if(devices.isEmpty()){Toast.makeText(a,"Спочатку додайте пристрої до поточного списку.",Toast.LENGTH_LONG).show();return;}
-        Autonomy.Modal modal=new Autonomy.Modal(a,"Пристрої старої серії");
-        modal.add(a.text("Виберіть набір, який був увімкнений протягом усієї серії. Поточні перемикачі не зміняться.",13,a.MUTED,false),9);
+        LinkedHashMap<String,String> catalog=new LinkedHashMap<>();
+        for(AutonomyLoadStore.Device d:devices)catalog.put(d.id,d.name);
+        List<AutonomyLoadEdit.Choice> choices=AutonomyLoadEdit.choices(catalog,AutonomyLoadStore.load(devices),saved);
+        if(choices.isEmpty()){Toast.makeText(a,"Спочатку додайте пристрої до поточного списку.",Toast.LENGTH_LONG).show();return;}
+        Autonomy.Modal modal=new Autonomy.Modal(a,assign?"Пристрої старої серії":"Редагувати пристрої");
+        modal.add(a.text(assign?"Виберіть пристрої, увімкнені протягом усієї серії.":"Виправте пристрої, увімкнені з "+a.date(from)+". Інші проміжки та заміри не зміняться.",13,a.MUTED,false),9);
+        modal.add(a.text("Поточні перемикачі не зміняться.",12,a.MUTED,false),3);
         ArrayList<Switch> switches=new ArrayList<>();
-        for(AutonomyLoadStore.Device d:devices){Switch sw=toggle(a,d.name,d.on);switches.add(sw);modal.add(sw,3);}
+        for(AutonomyLoadEdit.Choice d:choices){Switch sw=toggle(a,d.name+(d.retired?" (зі старої серії)":""),d.checked);switches.add(sw);modal.add(sw,3);}
         modal.actions("Зберегти",()->{
-            ArrayList<AutonomyLoadStore.Device> selection=new ArrayList<>();
-            for(int i=0;i<devices.size();i++){AutonomyLoadStore.Device d=devices.get(i);selection.add(new AutonomyLoadStore.Device(d.id,d.name,switches.get(i).isChecked()));}
-            if(!AutonomyLoadStore.assignLegacy(a,id,from,AutonomyLoadStore.load(selection))){modal.error("Набір цієї серії вже записаний");return;}
+            LinkedHashMap<String,String> selected=new LinkedHashMap<>();
+            for(int i=0;i<choices.size();i++)if(switches.get(i).isChecked()){AutonomyLoadEdit.Choice d=choices.get(i);selected.put(d.id,d.name);}
+            // All switches off is a valid, explicitly known load.
+            AutonomyComparison.Load load=new AutonomyComparison.Load(true,selected);
+            boolean ok=assign?AutonomyLoadStore.assignLegacy(a,id,from,load):AutonomyLoadStore.editHistorical(a,id,from,saved,load);
+            if(!ok){modal.error("Набір цієї серії змінився. Закрийте вікно й відкрийте редагування повторно.");return;}
             modal.dialog.dismiss();AutonomyForecast.sync(a);a.render();
         });modal.show();
     }

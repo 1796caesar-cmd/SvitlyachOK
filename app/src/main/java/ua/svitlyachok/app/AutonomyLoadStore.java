@@ -5,7 +5,7 @@ import android.content.SharedPreferences;
 import org.json.*;
 import java.util.*;
 
-/** Persistent current selection and immutable-by-session snapshots. */
+/** Persistent current selection and historical snapshots; explicit corrections never alter current switches. */
 final class AutonomyLoadStore {
     private static final String PROFILE="manual_autonomy_load_profile_v1", HISTORY="manual_autonomy_load_history_v1";
     static final class Device {
@@ -81,14 +81,26 @@ final class AutonomyLoadStore {
         ArrayList<AutonomyComparison.Change> changes=new ArrayList<>();changes.add(new AutonomyComparison.Change(time,load(profile(c))));
         all.put(id,changes);editor.putString(HISTORY,encodeHistory(all));
     }
-    /** Explicit user attribution for legacy series only; never overwrite an
-      * existing known history and never alter the current checkboxes. */
+    private static boolean historical(Context c,String id){
+        if(id==null||id.isEmpty())return false;
+        AutonomySession run=Autonomy.runs(c).get(id);
+        return run==null||!run.active();
+    }
+    /** User attribution of old measurements which have no known load. */
     static boolean assignLegacy(Context c,String id,long time,AutonomyComparison.Load selected){
+        if(!historical(c,id))return false;
         Map<String,List<AutonomyComparison.Change>> all=history(c);
-        List<AutonomyComparison.Change> old=all.get(id);
-        if(old!=null)for(AutonomyComparison.Change x:old)if(x.load.known)return false;
-        if(!selected.known)return false;
-        ArrayList<AutonomyComparison.Change> changes=new ArrayList<>();changes.add(new AutonomyComparison.Change(time,selected));
-        all.put(id,changes);Store.prefs(c).edit().putString(HISTORY,encodeHistory(all)).apply();return true;
+        List<AutonomyComparison.Change> updated=AutonomyLoadEdit.assign(all.get(id),time,selected);
+        if(updated==null)return false;
+        all.put(id,updated);Store.prefs(c).edit().putString(HISTORY,encodeHistory(all)).apply();return true;
+    }
+    /** Explicit correction of an old snapshot. Preserve all other times and
+     * device sets. Do not write to PROFILE or change manual SOC samples. */
+    static boolean editHistorical(Context c,String id,long at,AutonomyComparison.Load expected,AutonomyComparison.Load selected){
+        if(!historical(c,id))return false;
+        Map<String,List<AutonomyComparison.Change>> all=history(c);
+        List<AutonomyComparison.Change> updated=AutonomyLoadEdit.edit(all.get(id),at,expected,selected);
+        if(updated==null)return false;
+        all.put(id,updated);Store.prefs(c).edit().putString(HISTORY,encodeHistory(all)).apply();return true;
     }
 }
