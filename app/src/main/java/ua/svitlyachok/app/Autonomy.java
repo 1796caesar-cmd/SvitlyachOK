@@ -15,7 +15,7 @@ import org.json.*;
 final class Autonomy {
     private static final String ENABLED="manual_autonomy_enabled", KEY="manual_autonomy_readings_v1", CAP="manual_autonomy_capacity_wh", RUNS="manual_autonomy_sessions_v2";
     private static final Locale UK=new Locale("uk","UA");
-    static boolean enabled(MainActivity a){return Store.prefs(a).getBoolean(ENABLED,true);}
+    static boolean enabled(android.content.Context a){return Store.prefs(a).getBoolean(ENABLED,true);}
     static final class Reading {
         final String id,session; final long time; final int percent;
         Reading(String id,String session,long time,int percent){this.id=id;this.session=session;this.time=time;this.percent=percent;}
@@ -32,7 +32,7 @@ final class Autonomy {
         }catch(JSONException ignored){}
         result.sort(Comparator.comparingLong(r->r.time));return result;
     }
-    private static LinkedHashMap<String,AutonomySession> runs(MainActivity a){
+    private static LinkedHashMap<String,AutonomySession> runs(android.content.Context a){
         LinkedHashMap<String,AutonomySession> result=new LinkedHashMap<>();
         try{
             JSONArray rows=new JSONArray(Store.prefs(a).getString(RUNS,"[]"));
@@ -51,6 +51,7 @@ final class Autonomy {
         for(AutonomySession r:runs.values())if(r.active()&&(result==null||r.from>result.from))result=r;
         return result;
     }
+    static String activeId(android.content.Context c){AutonomySession r=active(runs(c));return r==null?"":r.id;}
     private static void write(MainActivity a,List<Reading> readings,Map<String,AutonomySession> runs){
         JSONArray rows=new JSONArray(),series=new JSONArray();
         for(Reading r:readings)try{rows.put(new JSONObject().put("id",r.id).put("session",r.session).put("time",r.time).put("percent",r.percent));}catch(JSONException e){throw new IllegalStateException(e);}
@@ -116,7 +117,7 @@ final class Autonomy {
     static void settings(MainActivity a){
         LinearLayout card=a.tile(a.body,false);
         Switch toggle=new Switch(a);toggle.setText("Автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
-        toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on&&a.page==4)a.page=0;a.render();});
+        toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();AutonomyReminder.reset(a);if(!on&&a.page==4)a.page=0;a.render();});
         if(enabled(a)){int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);}
     }
     /** A local modal using the same raised blue tiles and yellow action as the main screen. */
@@ -168,13 +169,16 @@ final class Autonomy {
     }
     /** Scrollable native wheel, with the app's colors and no text-keyboard entry. */
     private static final class ValueWheel extends NumberPicker {
+        private static String[] percentages(int max){String[] labels=new String[max+1];for(int i=0;i<=max;i++)labels[i]=i+"%";return labels;}
         ValueWheel(MainActivity a,int max,int selected,String description,boolean percentage){
+            this(a,max,selected,description,percentage?percentages(max):null,!percentage);
+        }
+        ValueWheel(MainActivity a,int max,int selected,String description,String[] labels,boolean wrap){
             super(a);
             setId(View.generateViewId());
             setMinValue(0);setMaxValue(max);
-            if(percentage){String[] labels=new String[max+1];for(int i=0;i<=max;i++)labels[i]=i+"%";setDisplayedValues(labels);}
-            else setFormatter(n->String.format(Locale.ROOT,"%02d",n));
-            setWrapSelectorWheel(!percentage);setValue(selected);
+            if(labels!=null)setDisplayedValues(labels);else setFormatter(n->String.format(Locale.ROOT,"%02d",n));
+            setWrapSelectorWheel(wrap);setValue(selected);
             setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             setContentDescription(description);
             GradientDrawable band=new GradientDrawable();
@@ -240,6 +244,34 @@ final class Autonomy {
         TextView add=smallButton(a,running==null?"Почати":"+ %",()->{if(running==null){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});row.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(row);
     }
     private static void open(MainActivity a,String key){a.page=4;a.backgroundPage=false;a.diagnosticsPage=false;a.autonomySession=key;a.render();}
+    private static void reminders(MainActivity a,LinearLayout card,AutonomySession running){
+        CheckBox toggle=new CheckBox(a);
+        toggle.setText("Нагадування внести дані");toggle.setTextColor(a.WHITE);toggle.setTextSize(15);
+        toggle.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{a.YELLOW,a.MUTED}));
+        toggle.setChecked(AutonomyReminder.checked(a));a.add(card,toggle,8);
+        toggle.setOnCheckedChangeListener((v,on)->{AutonomyReminder.setChecked(a,on);a.render();});
+        if(!toggle.isChecked())return;
+        int selected=AutonomyReminderPlan.index(AutonomyReminder.minutes(a));
+        a.add(card,smallButton(a,"Інтервал: "+AutonomyReminderPlan.LABELS[selected]+"  ▾",()->{
+            Modal modal=new Modal(a,"Інтервал нагадування");
+            ValueWheel choice=new ValueWheel(a,AutonomyReminderPlan.LABELS.length-1,selected,"Інтервал нагадування",AutonomyReminderPlan.LABELS,false);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,a.dp(132));lp.topMargin=a.dp(10);modal.panel.addView(choice,lp);
+            modal.actions("Зберегти",()->{AutonomyReminder.setMinutes(a,AutonomyReminderPlan.MINUTES[choice.getValue()]);modal.dialog.dismiss();a.render();});
+            modal.show();
+        }),4);
+        if(running==null){a.add(card,a.text("Очікує початку моніторингу",12,a.MUTED,false),5);return;}
+        long next=AutonomyReminder.next(a);
+        String error=AutonomyReminder.error(a);
+        if(!error.isEmpty())a.add(card,a.text(error,12,0xffff9a9a,false),5);
+        else if(next>0)a.add(card,a.text("Наступне нагадування: "+a.date(next),12,a.MUTED,false),5);
+        if(!AutonomyReminder.notificationsAllowed(a))a.add(card,a.text("Сповіщення вимкнені. Перевірте дозволи Android і налаштування сповіщень.",12,a.YELLOW,false),6);
+        if(android.os.Build.VERSION.SDK_INT>=31&&!AutonomyReminder.exact(a)){
+            a.add(card,a.text("Android може затримувати нагадування без дозволу на точні будильники.",12,a.MUTED,false),6);
+            a.add(card,smallButton(a,"Дозволити точні нагадування",()->{
+                if(!a.launchSetting(new android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,a.appUri())))a.appDetails();
+            }),5);
+        }
+    }
     static void show(MainActivity a){
         LinkedHashMap<String,AutonomySession> runs=runs(a);
         LinkedHashMap<String,ArrayList<Reading>> all=groups(read(a),runs);
@@ -254,6 +286,7 @@ final class Autonomy {
             a.add(status,a.button("+ Додати замір заряду",true,()->entry(a,Mode.ADD,null,running.id)),8);
             a.add(status,a.button("Завершити моніторинг",false,()->entry(a,Mode.FINISH,null,running.id)),6);
         }
+        reminders(a,status,running);
         if(all.isEmpty()){
             a.add(a.body,a.text("Після початку серії введіть заряд станції. Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),10);
             return;
@@ -396,7 +429,9 @@ final class Autonomy {
                     data.add(new Reading(old==null?UUID.randomUUID().toString():old.id,chosenId,t,percent));
                 }
             }
-            write(a,data,current);a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
+            write(a,data,current);
+            if(mode==Mode.START||mode==Mode.FINISH||mode==Mode.ADD&&chosenId.equals(activeId(a)))AutonomyReminder.reset(a);
+            a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
         });modal.show();
     }
     static final class BatteryGraph extends View {
