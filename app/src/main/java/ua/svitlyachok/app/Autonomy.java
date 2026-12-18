@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.text.InputFilter;
-import android.view.inputmethod.EditorInfo;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
@@ -96,11 +95,19 @@ final class Autonomy {
     private static String number(double n){return String.format(UK,"%.1f",n);}
     private static String rateText(double n){return Double.isFinite(n)?number(n)+" %/год":"—";}
     private static double rate(List<Reading> r){
-        if(r.size()<2)return Double.NaN;
-        // Start a fresh discharge trend after any rise in indicated charge.
-        int start=0;for(int i=1;i<r.size();i++)if(r.get(i).percent>r.get(i-1).percent)start=i;
-        Reading f=r.get(start),l=r.get(r.size()-1);
-        return AutonomyMath.rate(f.percent,l.percent,l.time-f.time);
+        long[] times=new long[r.size()];int[] values=new int[r.size()];
+        for(int i=0;i<r.size();i++){times[i]=r.get(i).time;values[i]=r.get(i).percent;}
+        return AutonomyMath.trend(times,values,r.size());
+    }
+    private static final class ForecastInput {
+        final long[] times;final int[] values;
+        ForecastInput(MainActivity a,String session){
+            ArrayList<Reading> readings=new ArrayList<>();
+            for(Reading r:read(a))if(r.session.equals(session))readings.add(r);
+            times=new long[readings.size()];values=new int[readings.size()];
+            for(int i=0;i<readings.size();i++){times[i]=readings.get(i).time;values[i]=readings.get(i).percent;}
+        }
+        AutonomyMath.Suggestion at(long time){return AutonomyMath.suggest(time,times,values);}
     }
     private static String duration(long ms){return ms<0?"—":MainActivity.duration(ms);}
     private static TextView smallButton(MainActivity a,String title,Runnable action){
@@ -160,12 +167,14 @@ final class Autonomy {
         return field;
     }
     /** Scrollable native wheel, with the app's colors and no text-keyboard entry. */
-    private static final class TimeWheel extends NumberPicker {
-        TimeWheel(MainActivity a,int max,int selected,String description){
+    private static final class ValueWheel extends NumberPicker {
+        ValueWheel(MainActivity a,int max,int selected,String description,boolean percentage){
             super(a);
             setId(View.generateViewId());
-            setMinValue(0);setMaxValue(max);setFormatter(n->String.format(Locale.ROOT,"%02d",n));
-            setWrapSelectorWheel(true);setValue(selected);
+            setMinValue(0);setMaxValue(max);
+            if(percentage){String[] labels=new String[max+1];for(int i=0;i<=max;i++)labels[i]=i+"%";setDisplayedValues(labels);}
+            else setFormatter(n->String.format(Locale.ROOT,"%02d",n));
+            setWrapSelectorWheel(!percentage);setValue(selected);
             setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             setContentDescription(description);
             GradientDrawable band=new GradientDrawable();
@@ -312,28 +321,48 @@ final class Autonomy {
         if(mode==Mode.FINISH&&(series==null||!series.active()))return;
         String heading=mode==Mode.START?"Розпочати моніторинг":mode==Mode.FINISH?"Завершити моніторинг":mode==Mode.EDIT?"Змінити замір":"Додати замір";
         Modal modal=new Modal(a,heading);
-        String chargeLabel=mode==Mode.START?"Початковий заряд":mode==Mode.FINISH?"Кінцевий заряд (необов’язково)":"Заряд батареї";
-        modal.add(a.text(chargeLabel,14,a.MUTED,true),14);
-        EditText field=numberField(a,3,32,chargeLabel+", відсотки");
-        field.setHint(mode==Mode.FINISH?"—":"0–100");if(old!=null)field.setText(String.valueOf(old.percent));
-        LinearLayout pctRow=a.horizontal();
-        pctRow.addView(field,new LinearLayout.LayoutParams(0,a.dp(64),1));
-        TextView suffix=a.text("%",28,a.YELLOW,true);a.center(suffix);pctRow.addView(suffix,new LinearLayout.LayoutParams(a.dp(44),-2));
-        modal.add(pctRow,6);
+        String chargeLabel=mode==Mode.START?"Початковий заряд":mode==Mode.FINISH?"Кінцевий заряд":"Заряд батареї";
+        modal.add(a.text(chargeLabel,14,a.MUTED,true),12);
+        CheckBox finalReading=new CheckBox(a);
+        finalReading.setText("Зберегти кінцевий замір");finalReading.setTextColor(a.WHITE);finalReading.setTextSize(14);finalReading.setChecked(true);
+        finalReading.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},new int[]{}},new int[]{a.YELLOW,a.MUTED}));
+        if(mode==Mode.FINISH)modal.add(finalReading,4);
+        ValueWheel charge=new ValueWheel(a,100,old==null?100:old.percent,chargeLabel+", відсотки",true);
+        // The percent wheel stops at 0 and 100 rather than wrapping.
+        LinearLayout.LayoutParams chargeLp=new LinearLayout.LayoutParams(-1,a.dp(126));chargeLp.topMargin=a.dp(6);modal.panel.addView(charge,chargeLp);
+        TextView suggestion=a.text("",12,a.MUTED,false);
+        if(mode==Mode.ADD||mode==Mode.FINISH)modal.add(suggestion,5);
         Calendar initial=Calendar.getInstance();if(old!=null)initial.setTimeInMillis(old.time);
-        modal.add(a.text("Час заміру",14,a.MUTED,true),13);
-        TimeWheel hour=new TimeWheel(a,23,initial.get(Calendar.HOUR_OF_DAY),"Години");
-        TimeWheel minute=new TimeWheel(a,59,initial.get(Calendar.MINUTE),"Хвилини");
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        modal.add(a.text("Час заміру",14,a.MUTED,true),12);
+        ValueWheel hour=new ValueWheel(a,23,initial.get(Calendar.HOUR_OF_DAY),"Години",false);
+        ValueWheel minute=new ValueWheel(a,59,initial.get(Calendar.MINUTE),"Хвилини",false);
         LinearLayout clock=a.horizontal();clock.addView(hour,new LinearLayout.LayoutParams(0,a.dp(132),1));
         TextView colon=a.text(":",27,a.WHITE,true);a.center(colon);clock.addView(colon,new LinearLayout.LayoutParams(a.dp(24),-2));clock.addView(minute,new LinearLayout.LayoutParams(0,a.dp(132),1));
         modal.add(clock,6);
-        if(mode==Mode.FINISH)modal.add(a.text("Можна завершити без нового заміру.",13,a.MUTED,false),9);
+        // The suggestion follows changes of time only until the user chooses
+        // a charge manually. Opening and scrolling alone never saves a reading.
+        boolean[] manuallyChanged={false},updating={false};
+        ForecastInput forecast=new ForecastInput(a,target);
+        Runnable updateSuggestion=()->{
+            if((mode!=Mode.ADD&&mode!=Mode.FINISH)||manuallyChanged[0])return;
+            long t;
+            try{t=AutonomyTime.at(System.currentTimeMillis(),hour.getValue(),minute.getValue(),TimeZone.getDefault());}
+            catch(IllegalArgumentException e){return;}
+            AutonomyMath.Suggestion prediction=forecast.at(t);
+            updating[0]=true;charge.setValue(prediction.percent);updating[0]=false;
+            suggestion.setText(prediction.estimated?"Прогноз: "+prediction.percent+"%. Перевірте фактичний заряд.":prediction.hasPrior?"Попередній заряд: "+prediction.percent+"%. Уточніть фактичний.":"Немає попередніх замірів. Виберіть фактичний заряд.");
+        };
+        charge.setOnValueChangedListener((p,from,to)->{
+            if(!updating[0]){manuallyChanged[0]=true;if(mode==Mode.ADD||mode==Mode.FINISH)suggestion.setText("Заряд вибрано вручну: "+to+"%");}
+        });
+        hour.setOnValueChangedListener((p,from,to)->updateSuggestion.run());
+        minute.setOnValueChangedListener((p,from,to)->updateSuggestion.run());
+        if(mode==Mode.FINISH)finalReading.setOnCheckedChangeListener((b,on)->{
+            charge.setVisibility(on?View.VISIBLE:View.GONE);suggestion.setVisibility(on?View.VISIBLE:View.GONE);
+        });
+        updateSuggestion.run();
         modal.actions(mode==Mode.START?"Розпочати":mode==Mode.FINISH?"Завершити":"Зберегти",()->{
-            String value=field.getText().toString().trim();Integer percent=null;
-            if(mode!=Mode.FINISH||!value.isEmpty()){
-                try{int p=Integer.parseInt(value);if(p<0||p>100)throw new NumberFormatException();percent=p;}catch(NumberFormatException e){modal.error("Введіть заряд від 0 до 100%");field.requestFocus();return;}
-            }
+            Integer percent=mode==Mode.FINISH&&!finalReading.isChecked()?null:charge.getValue();
             long now=System.currentTimeMillis(),t;
             try{
                 int h=hour.getValue(),m=minute.getValue();
