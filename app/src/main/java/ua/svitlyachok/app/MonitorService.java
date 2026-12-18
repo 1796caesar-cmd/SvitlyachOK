@@ -139,6 +139,7 @@ public class MonitorService extends Service {
         visibleConnected=live;
         Store.prefs(this).edit().putString("monitor_status",s).apply();
         getSystemService(NotificationManager.class).notify(1901,note(live,false));
+        AutonomyForecast.sync(this);
     }
     private void commitLoss(){
         if(grace.visible && grace.expired(SystemClock.elapsedRealtime())){
@@ -288,7 +289,7 @@ public class MonitorService extends Service {
         }}
         if(!stopped)stopSelf();}
     @Override public synchronized void onDestroy(){
-        stopped=true;connected=false;visibleConnected=false;
+        stopped=true;connected=false;visibleConnected=false;AutonomyForecast.monitorStopped(this);
         Power.reset(this);
         if(networkCallback!=null){try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}
         scheduleExecutor.shutdownNow();secondary.stop();synchronized(retryLock){retryLock.notifyAll();}
@@ -299,3 +300,4 @@ public class MonitorService extends Service {
         Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();
     }
 }
+
