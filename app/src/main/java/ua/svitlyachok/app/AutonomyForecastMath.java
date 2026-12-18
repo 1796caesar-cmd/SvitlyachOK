@@ -21,8 +21,49 @@ final class AutonomyForecastMath {
         boolean known(){return Double.isFinite(percent);}
         boolean low(int threshold){return threshold>0&&known()&&percent<=threshold;}
     }
-    /** Propagate a manual/assumed anchor through each load interval. Do not
-      * apply today's load retroactively or estimate across unmeasured loads. */
+    /** A standby forecast answers "how long from this charge"; no elapsed
+      * wall-clock time is consumed before a confirmed outage. */
+    static Estimate standby(int percent,AutonomyComparison.Load load,List<AutonomyComparison.Segment> segments){
+        return new Estimate(Math.max(0,Math.min(100,percent)),rate(load,segments));
+    }
+    /** A pre-outage reading must belong to this online interval. No charge
+      * is carried forward from an older, completed discharge. */
+    static int startingPercent(List<AutonomyComparison.Sample> active,long since,long now,int fallback){
+        long latest=Long.MIN_VALUE;int percent=Math.max(0,Math.min(100,fallback));
+        for(AutonomyComparison.Sample s:active){
+            if(s.time>=since&&s.time<=now&&s.time>=latest&&s.percent>=0&&s.percent<=100){
+                latest=s.time;percent=s.percent;
+            }
+        }
+        return percent;
+    }
+    /** A real manual series overlapping this outage keeps its measured
+      * load history, even if that series has since been completed. */
+    static boolean overlapsOutage(AutonomySession run,long outage,long now){
+        return run.from<=now&&(run.active()||run.to/60000>=outage/60000);
+    }
+    /** Without a manual series the selected devices describe the entire
+      * outage, not a verified physical load change at the instant of tapping
+      * a switch. Once measurements exist, preserve piecewise history. */
+    static boolean reviseLoads(List<AutonomyComparison.Change> changes,long outage,long now,boolean tracked,AutonomyComparison.Load selected){
+        if(!tracked||changes.isEmpty()){
+            if(changes.size()==1&&changes.get(0).at==outage&&sameSnapshot(changes.get(0).load,selected))return false;
+            changes.clear();changes.add(new AutonomyComparison.Change(outage,selected));return true;
+        }
+        AutonomyComparison.Change previous=changes.get(changes.size()-1);
+        if(sameSnapshot(previous.load,selected))return false;
+        if(previous.load.same(selected)){
+            // A name-only edit isn't a load change.
+            changes.set(changes.size()-1,new AutonomyComparison.Change(previous.at,selected));return true;
+        }
+        long at=Math.max(Math.max(now,outage),previous.at);
+        if(at==previous.at)changes.remove(changes.size()-1);
+        changes.add(new AutonomyComparison.Change(at,selected));return true;
+    }
+    private static boolean sameSnapshot(AutonomyComparison.Load a,AutonomyComparison.Load b){
+        return a.same(b)&&a.devices.equals(b.devices);
+    }
+    /** Propagate a manual/assumed anchor through each load interval. Use the chosen history policy; do not estimate across unknown loads. */
     static Estimate estimate(double percent,long anchor,long now,List<AutonomyComparison.Change> input,List<AutonomyComparison.Segment> segments){
         ArrayList<AutonomyComparison.Change> changes=new ArrayList<>(input);
         changes.sort(Comparator.comparingLong(c->c.at));

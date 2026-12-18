@@ -58,23 +58,17 @@ final class AutonomyForecast {
         List<Autonomy.Reading> readings=Autonomy.read(c);
         AutonomyComparison.Load current=AutonomyLoadStore.load(AutonomyLoadStore.profile(c));
         boolean changed=false;
-        if(state.outage!=e.time||state.changes.isEmpty()){
-            state=new State();state.outage=e.time;
-            state.changes.add(new AutonomyComparison.Change(e.time,current));changed=true;dismiss(c);
-        }else{
-            AutonomyComparison.Change previous=state.changes.get(state.changes.size()-1);
-            if(!previous.load.same(current)){
-                long at=Math.max(now,previous.at);
-                if(at==previous.at)state.changes.remove(state.changes.size()-1);
-                state.changes.add(new AutonomyComparison.Change(at,current));changed=true;
-            }
+        if(state.outage!=e.time){
+            state=new State();state.outage=e.time;changed=true;dismiss(c);
         }
+        // A switch is only a hypothesis about the whole outage until a manual
+        // series starts. Recorded readings/series are never retroactively relabelled.
+        boolean tracked=hasManualTracking(c,readings,e.time,now);
+        if(AutonomyForecastMath.reviseLoads(state.changes,e.time,now,tracked,current))changed=true;
         // A manually entered starting measurement may be backdated to just
         // before the outage. Never inherit the previous outage's charge.
-        String active=Autonomy.activeId(c);
         long onlineSince=events.size()>1?events.get(events.size()-2).time:0;
-        int initial=state.initial;
-        for(Autonomy.Reading r:readings)if(!active.isEmpty()&&r.session.equals(active)&&r.time>=onlineSince&&r.time<=e.time)initial=r.percent;
+        int initial=AutonomyForecastMath.startingPercent(activeSamples(c,readings),onlineSince,e.time,state.initial);
         if(initial!=state.initial){state.initial=initial;changed=true;}
         if(changed)save(c,state);
         if(!MonitorService.visibleConnected){dismiss(c);return;}
@@ -85,22 +79,44 @@ final class AutonomyForecast {
             Store.prefs(c).edit().putLong(ALERT,e.time).apply();
         }
     }
-    private static Result calculate(Context c,State state,List<Autonomy.Reading> readings,long now){
+    private static boolean hasManualTracking(Context c,List<Autonomy.Reading> readings,long outage,long now){
+        for(AutonomySession run:Autonomy.runs(c).values())if(AutonomyForecastMath.overlapsOutage(run,outage,now))return true;
+        // Retain real anchors from old versions without explicit session records.
+        for(Autonomy.Reading r:readings)if(r.time<=now&&r.time/60000>=outage/60000)return true;
+        return false;
+    }
+    private static List<AutonomyComparison.Sample> activeSamples(Context c,List<Autonomy.Reading> readings){
+        String active=Autonomy.activeId(c);List<AutonomyComparison.Sample> result=new ArrayList<>();
+        for(Autonomy.Reading r:readings)if(!active.isEmpty()&&active.equals(r.session))result.add(new AutonomyComparison.Sample(r.time,r.percent));
+        return result;
+    }
+    private static List<AutonomyComparison.Segment> segments(Context c,List<Autonomy.Reading> readings,long now){
         Map<String,List<AutonomyComparison.Change>> history=AutonomyLoadStore.history(c);
         Map<String,List<AutonomyComparison.Sample>> groups=new LinkedHashMap<>();
+        for(Autonomy.Reading r:readings)if(r.time<=now)groups.computeIfAbsent(r.session,k->new ArrayList<>()).add(new AutonomyComparison.Sample(r.time,r.percent));
+        List<AutonomyComparison.Segment> segments=new ArrayList<>();
+        for(Map.Entry<String,List<AutonomyComparison.Sample>> group:groups.entrySet())segments.addAll(AutonomyComparison.segments(group.getKey(),group.getValue(),history.getOrDefault(group.getKey(),Collections.emptyList())));
+        return segments;
+    }
+    private static Result calculate(Context c,State state,List<Autonomy.Reading> readings,long now){
         long anchor=state.outage;int percent=state.initial;
         for(Autonomy.Reading r:readings)if(r.time<=now){
-            groups.computeIfAbsent(r.session,k->new ArrayList<>()).add(new AutonomyComparison.Sample(r.time,r.percent));
             // Latest actual reading within this outage, even if the manual
             // series was completed. Match minute-resolution manual input.
             if(r.time/60000>=state.outage/60000&&r.time>=anchor/60000*60000){
                 anchor=Math.max(state.outage,r.time);percent=r.percent;
             }
         }
-        List<AutonomyComparison.Segment> segments=new ArrayList<>();
-        for(Map.Entry<String,List<AutonomyComparison.Sample>> group:groups.entrySet())segments.addAll(AutonomyComparison.segments(group.getKey(),group.getValue(),history.getOrDefault(group.getKey(),Collections.emptyList())));
         AutonomyComparison.Load load=state.changes.isEmpty()?AutonomyLoadStore.load(AutonomyLoadStore.profile(c)):state.changes.get(state.changes.size()-1).load;
-        return new Result(AutonomyForecastMath.estimate(percent,anchor,now,state.changes,segments),load,percent,anchor);
+        return new Result(AutonomyForecastMath.estimate(percent,anchor,now,state.changes,segments(c,readings,now)),load,percent,anchor);
+    }
+    private static Result standby(Context c){
+        long now=System.currentTimeMillis();
+        Store.Event e=last(Store.events(c));
+        List<Autonomy.Reading> readings=Autonomy.read(c);
+        AutonomyComparison.Load load=AutonomyLoadStore.load(AutonomyLoadStore.profile(c));
+        int percent=AutonomyForecastMath.startingPercent(activeSamples(c,readings),e==null?0:e.time,now,100);
+        return new Result(AutonomyForecastMath.standby(percent,load,segments(c,readings,now)),load,percent,now);
     }
     static synchronized Result current(Context c){
         if(!Autonomy.enabled(c)||!monitoring(c)||!MonitorService.visibleConnected)return null;
@@ -109,18 +125,28 @@ final class AutonomyForecast {
         return calculate(c,state,Autonomy.read(c),System.currentTimeMillis());
     }
     static void updateHome(MainActivity a){
-        if(a.autonomyForecastValue==null||a.autonomyForecastDetail==null)return;
+        if(a.autonomyForecastValue==null||a.autonomyForecastDetail==null||!Autonomy.enabled(a))return;
         sync(a);Result result=current(a);
-        if(result==null){a.autonomyForecastValue.setText("—");a.autonomyForecastDetail.setText("Очікуємо підтвердження відключення");return;}
+        boolean live=result!=null;
+        if(!live)result=standby(a);
         AutonomyForecastMath.Estimate e=result.estimate;
         String rate=Double.isFinite(e.rate)?String.format(new Locale("uk","UA"),"%.1f %%/год",e.rate):"потрібні заміри";
-        if(e.known()){
-            a.autonomyForecastValue.setText("≈ "+Math.round(e.percent)+"%  ·  "+(e.remaining>=0?"≈ "+MainActivity.duration(e.remaining):"час невідомий"));
+        String remaining=e.remaining>=0?"≈ "+MainActivity.duration(e.remaining):"час невідомий";
+        String detail;
+        if(live){
+            if(e.known())a.autonomyForecastValue.setText("≈ "+Math.round(e.percent)+"%  ·  "+remaining);
+            else a.autonomyForecastValue.setText("—%  ·  час невідомий");
+            detail=e.known()?"Розрахунково · "+rate:"Від "+result.initial+"% · "+(Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для цього набору");
         }else{
-            a.autonomyForecastValue.setText("—%  ·  час невідомий");
+            // Explicitly conditional, not a live reading of station charge.
+            // No countdown or low-charge coloring while grid state isn't confirmed OFF.
+            a.autonomyForecastValue.setText("Від "+result.initial+"%  ·  "+remaining);
+            Store.Event last=last(Store.events(a));
+            String status=monitoring(a)&&MonitorService.visibleConnected&&last!=null?
+                    (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
+            detail=status+" · "+rate;
         }
-        a.autonomyForecastValue.setTextColor(e.low(threshold(a))?0xffff9a9a:a.YELLOW);
-        String detail=e.known()?"Розрахунково · "+rate:"Від "+result.initial+"% · "+(Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для цього набору");
+        a.autonomyForecastValue.setTextColor(live&&e.low(threshold(a))?0xffff9a9a:a.YELLOW);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));
     }
     static void monitorStopped(Context c){dismiss(c);}
