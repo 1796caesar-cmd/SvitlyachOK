@@ -21,33 +21,33 @@ public class MainActivity extends Activity {
     private SoundSettings sounds; private AppUpdater updater; private TuyaSetup tuya; private OutageSchedule outages;
     final int BG=0xff06172d, BLUE=0xff0b416e, DARK=0xff092443, EDGE=0xff317db3, YELLOW=0xffffd324, WHITE=0xfff5f9ff, MUTED=0xffa9c9e8;
     final Map<String,TextView> socketValues=new LinkedHashMap<>(),socketTimes=new LinkedHashMap<>(),socketWatts=new LinkedHashMap<>();
-    TextView powerValue,autonomyForecastValue,autonomyForecastDetail; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false;
-    LinearLayout root, body; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0, historyCategory=0, statisticsCategory=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
+    TextView powerValue,autonomyForecastValue,autonomyForecastDetail; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false;
+    LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0, historyCategory=0, statisticsCategory=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування","Автономність"}; final String[] icons={"⌂","▤","▥","⚙","🔋"};
     final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||Store.CONNECTION_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k))&&page==4)||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
     long lastStatMinute=-1;
     final TimelinePanel.Zoom timelineZoom=new TimelinePanel.Zoom();
     boolean timelineGesture=false,timelineRenderPending=false;
     void finishTimelineGesture(){timelineGesture=false;if(timelineRenderPending){timelineRenderPending=false;h.post(this::render);}}
-    final Runnable tick=new Runnable(){public void run(){if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}h.postDelayed(this,1000);}};
+    final Runnable tick=new Runnable(){public void run(){if(swipeOrigin!=null){h.postDelayed(this,1000);return;}if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}h.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){super.onCreate(b);Store.beginConnectionHistory(this);Voltage.migrate(this);sounds=new SoundSettings(this);updater=new AppUpdater(this);tuya=new TuyaSetup(this);outages=new OutageSchedule(this);PushService.clearRetiredIntegration(this);Store.prefs(this).edit().remove("demo").remove("demo_events").remove("auto_update_check").remove("token").apply();getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);PushService.channels(this);Store.prefs(this).registerOnSharedPreferenceChangeListener(change);handleAutonomyIntent(getIntent());showSplash();h.postDelayed(()->{if(isFinishing()||isDestroyed())return;splash=false;render();if(Store.prefs(this).getBoolean("monitor_enabled",false)&&TuyaClient.hasSession(this)){try{MonitorService.start(this);}catch(RuntimeException ignored){}}},1150);}
     @Override protected void onStart(){super.onStart();h.removeCallbacks(tick);h.post(tick);if(!splash)render();ScheduleJob.sync(this);}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();AutonomyReminder.sync(this);AutonomyForecast.sync(this);if(!splash&&(page==4||page==3&&(backgroundPage||diagnosticsPage)))render();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleAutonomyIntent(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);cancelSwipeImmediately();handleAutonomyIntent(intent);}
     private void handleAutonomyIntent(Intent intent){
         if(intent==null||!intent.getBooleanExtra(AutonomyReminder.OPEN,false))return;
         intent.removeExtra(AutonomyReminder.OPEN);
         String active=Autonomy.activeId(this);
         if(Autonomy.enabled(this)&&!active.isEmpty()){
-            page=4;autonomySession=active;backgroundPage=false;diagnosticsPage=false;render();
+            page=4;if(!active.equals(autonomySession)){autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;}autonomySession=active;backgroundPage=false;diagnosticsPage=false;render();
         }
     }
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(!splash&&page==3&&(backgroundPage||diagnosticsPage))render();}
-    @Override public void onBackPressed(){if(backgroundPage||diagnosticsPage){backgroundPage=false;diagnosticsPage=false;render();}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(swipeOrigin!=null){cancelSwipeImmediately();return;}if(backgroundPage||diagnosticsPage){backgroundPage=false;diagnosticsPage=false;render();}else super.onBackPressed();}
     @Override protected void onPause(){if(updater!=null)updater.pause();if(sounds!=null)sounds.stop();super.onPause();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(sounds!=null)sounds.result(request,result,data);}
-    @Override protected void onStop(){h.removeCallbacks(tick);stopVoltageAnimation();super.onStop();}
-    @Override protected void onDestroy(){h.removeCallbacksAndMessages(null);stopVoltageAnimation();Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);if(updater!=null)updater.close();if(tuya!=null)tuya.close();if(outages!=null)outages.close();super.onDestroy();}
+    @Override protected void onStop(){cancelSwipeImmediately();h.removeCallbacks(tick);stopVoltageAnimation();super.onStop();}
+    @Override protected void onDestroy(){releaseSwipeResources();h.removeCallbacksAndMessages(null);stopVoltageAnimation();Store.prefs(this).unregisterOnSharedPreferenceChangeListener(change);if(updater!=null)updater.close();if(tuya!=null)tuya.close();if(outages!=null)outages.close();super.onDestroy();}
     int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     ArrayList<Store.Event> events(){return Store.events(this);}
     Store.Event latest(){ArrayList<Store.Event>a=events();return a.isEmpty()?null:a.get(a.size()-1);}
@@ -68,53 +68,225 @@ public class MainActivity extends Activity {
     TextView button(String name,boolean gold,Runnable r){TextView b=text(name,16,gold?BG:WHITE,true);center(b);b.setMinHeight(dp(51));b.setPadding(dp(10),dp(10),dp(10),dp(10));raised(b,gold,false);press(b,r);return b;}
     void showSplash(){LinearLayout s=vertical();s.setBackgroundColor(BG);s.setGravity(Gravity.CENTER);ImageView img=new ImageView(this);img.setImageResource(R.drawable.splash_art);img.setScaleType(ImageView.ScaleType.FIT_CENTER);s.addView(img,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(YELLOW));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(40),dp(40));lp.bottomMargin=dp(40);s.addView(pb,lp);setContentView(s);}
     boolean outageEnabled(){return Store.prefs(this).getBoolean("show_outage_schedule",true);}
-    void render(){if(splash||isFinishing()||isDestroyed())return;if(page==4&&!Autonomy.enabled(this))page=0;if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;}if(page==2&&timelineGesture){timelineRenderPending=true;return;}int oldY=renderedPage==page&&renderedBackground==backgroundPage&&contentScroll!=null?contentScroll.getScrollY():0;renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;root=vertical();root.setClipChildren(true);root.setClipToPadding(true);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff06172d,0xff09284a,0xff041327}));root.setPadding(dp(12),dp(7),dp(12),dp(8));setContentView(root);
+    /** The bottom menu is stationary; the two real page views move inside
+     * a clipped viewport. Rendering is deferred during a pointer gesture. */
+    private void ensureShell(){
+        if(shell!=null)return;
+        shell=vertical();shell.setClipChildren(true);shell.setClipToPadding(true);
+        shell.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xff06172d,0xff09284a,0xff041327}));
+        shell.setPadding(dp(12),dp(7),dp(12),dp(8));
+        pageHost=new FrameLayout(this);pageHost.setClipChildren(true);pageHost.setClipToPadding(true);pageHost.setClickable(true);pageHost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        shell.addView(pageHost,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(shell);
+    }
+    void render(){
+        if(splash||isFinishing()||isDestroyed())return;
+        if(swipeOrigin!=null||swipeTracking){swipeRenderPending=true;return;}
+        swipeRenderPending=false;
+        if(page==4&&!Autonomy.enabled(this))page=0;
+        if(page==2&&timelineGesture){timelineRenderPending=true;return;}
+        int oldY=renderedPage==page&&renderedBackground==backgroundPage&&contentScroll!=null?contentScroll.getScrollY():0;
+        ensureShell();buildPage(oldY);
+        pageHost.removeAllViews();pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));buildNavigation();
+    }
+    private void buildPage(int oldY){
+        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;}
+        renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();
+        voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;
+        root=vertical();root.setClipChildren(true);root.setClipToPadding(true);
         LinearLayout head=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.firefly);head.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView name=text(page==0?"СвітлячОК":backgroundPage&&page==3?"Фонова робота":diagnosticsPage&&page==3?"Діагностика":tabs[page],23,WHITE,true);name.setPadding(dp(9),0,0,0);head.addView(name,new LinearLayout.LayoutParams(0,-2,1));add(root,head,0);
         body=vertical();
         if(page==0){body.setPadding(dp(4),dp(2),dp(4),dp(5));HomeFit fit=new HomeFit();fit.addView(body,new android.view.ViewGroup.LayoutParams(-1,-2));root.addView(fit,new LinearLayout.LayoutParams(-1,0,1));}
-        else {ScrollView scroll=new ScrollView(this);contentScroll=scroll;scroll.setFillViewport(false);scroll.setClipToPadding(true);scroll.setClipChildren(true);scroll.setVerticalScrollBarEnabled(false);body.setPadding(dp(4),dp(3),dp(4),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));FrameLayout viewport=new FrameLayout(this);viewport.setClipChildren(true);viewport.setClipToPadding(true);viewport.addView(scroll,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));if(oldY>0)scroll.post(()->scroll.scrollTo(0,oldY));}
+        else {ScrollView scroll=new ScrollView(this);contentScroll=scroll;scroll.setFillViewport(false);scroll.setClipToPadding(true);scroll.setClipChildren(true);scroll.setVerticalScrollBarEnabled(false);body.setPadding(dp(4),dp(3),dp(4),dp(12));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));FrameLayout viewport=new FrameLayout(this);viewport.setClipChildren(true);viewport.setClipToPadding(true);viewport.addView(scroll,new FrameLayout.LayoutParams(-1,-1));root.addView(viewport,new LinearLayout.LayoutParams(-1,0,1));if(oldY>0)scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
+                @Override public void onLayoutChange(View v,int l,int t,int r,int b,int oldL,int oldT,int oldR,int oldB){scroll.removeOnLayoutChangeListener(this);scroll.scrollTo(0,oldY);}
+            });}
         if(page==0)home();else if(page==1)history();else if(page==2)statistics();else if(page==4)Autonomy.show(this);else if(backgroundPage)backgroundSettings();else if(diagnosticsPage)diagnostics();else settings();
-        LinearLayout nav=horizontal();nav.setPadding(0,dp(5),0,dp(3));for(int i:PageSwipe.order(Autonomy.enabled(this))){final int j=i;LinearLayout item=vertical();item.setGravity(Gravity.CENTER);item.setPadding(dp(2),dp(7),dp(2),dp(7));raised(item,i==page,false);TextView ic=text(icons[i],24,i==page?BG:MUTED,true);center(ic);item.addView(ic);TextView t=text(tabs[i],10,i==page?BG:WHITE,true);center(t);if(Autonomy.enabled(this)){t.setMaxLines(2);t.setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP);item.addView(t,new LinearLayout.LayoutParams(-1,dp(25)));}else item.addView(t);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);nav.addView(item,lp);press(item,()->selectTab(j));}root.addView(nav);}
-    private void selectTab(int j){
+    }
+    private void buildNavigation(){
+        if(navigation!=null)shell.removeView(navigation);
+        LinearLayout nav=horizontal();nav.setPadding(0,dp(5),0,dp(3));boolean autonomy=Autonomy.enabled(this);
+        for(int i:PageSwipe.order(autonomy)){
+            final int j=i;LinearLayout item=vertical();item.setGravity(Gravity.CENTER);item.setPadding(dp(2),dp(7),dp(2),dp(7));raised(item,i==page,false);
+            TextView ic=text(icons[i],24,i==page?BG:MUTED,true);center(ic);item.addView(ic);TextView t=text(tabs[i],10,i==page?BG:WHITE,true);center(t);
+            if(autonomy){t.setMaxLines(2);t.setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP);item.addView(t,new LinearLayout.LayoutParams(-1,dp(25)));}else item.addView(t);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);nav.addView(item,lp);press(item,()->selectTab(j));
+        }
+        navigation=nav;shell.addView(navigation,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private void prepareTab(int j){
         if(j==3&&page!=3)Arrays.fill(sections,false);
         if(page!=j){timelineZoom.reset();timelineGesture=false;timelineRenderPending=false;}
-        page=j;backgroundPage=false;diagnosticsPage=false;render();
+        page=j;backgroundPage=false;diagnosticsPage=false;
     }
-    private float swipeX,swipeY;private boolean swipeTracking,swipeConsumed;
-    private boolean swipeBlocked(View v,float x,float y){
+    private void selectTab(int j){
+        if(swipeOrigin!=null)return;
+        prepareTab(j);render();
+    }
+    private float swipeX,swipeY,swipeWidth,swipeDistance;
+    private int swipeDirection;
+    private boolean swipeTracking,swipeRenderPending,ignoreTouchUntilUp;
+    private VelocityTracker swipeVelocity;
+    private android.animation.ValueAnimator swipeAnimator;
+    private SwipeOrigin swipeOrigin;
+    /** Preserve UI state when the user pulls a neighbour and then cancels. */
+    private final class SwipeOrigin {
+        final LinearLayout view=root;
+        final int originalPage=page,scrollY=contentScroll==null?0:contentScroll.getScrollY();
+        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded;
+        final boolean[] expanded=sections.clone();
+        final String session=autonomySession;
+        final double zoom=timelineZoom.scale,offset=timelineZoom.offset;
+        void restore(){
+            page=originalPage;renderedPage=originalPage;backgroundPage=background;renderedBackground=background;diagnosticsPage=diagnostics;
+            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomySession=session;
+            System.arraycopy(expanded,0,sections,0,sections.length);timelineZoom.scale=zoom;timelineZoom.offset=offset;
+            timelineGesture=false;timelineRenderPending=false;
+        }
+    }
+    private boolean inside(View v,float x,float y){
         if(v==null||v.getVisibility()!=View.VISIBLE)return false;
-        android.graphics.Rect rect=new android.graphics.Rect();
-        android.graphics.Point offset=new android.graphics.Point();if(!v.getGlobalVisibleRect(rect,offset))return false;int[] screen=new int[2];v.getLocationOnScreen(screen);rect.offset(screen[0]-offset.x,screen[1]-offset.y);if(!rect.contains((int)x,(int)y))return false;
-        // Leave sliders, switches, number wheels and existing zoomable plots
-        // to their own gesture handlers.
+        android.graphics.Rect rect=new android.graphics.Rect();android.graphics.Point offset=new android.graphics.Point();
+        if(!v.getGlobalVisibleRect(rect,offset))return false;
+        int[] screen=new int[2];v.getLocationOnScreen(screen);rect.offset(screen[0]-offset.x,screen[1]-offset.y);
+        return rect.contains((int)x,(int)y);
+    }
+    private boolean swipeBlocked(View v,float x,float y){
+        if(!inside(v,x,y))return false;
+        // Keep vertical scrolling, switches, number wheels and zoomable plots independent.
         if(v instanceof HorizontalScrollView||v instanceof SeekBar||v instanceof CompoundButton||
            v instanceof EditText||v instanceof NumberPicker||v instanceof TimelinePanel.Bar||
            v.getClass().getName().contains("VoltageGraph$"))return true;
         if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=g.getChildCount()-1;i>=0;i--)if(swipeBlocked(g.getChildAt(i),x,y))return true;}
         return false;
     }
-    @Override public boolean dispatchTouchEvent(MotionEvent event){
-        int action=event.getActionMasked();
-        if(action==MotionEvent.ACTION_DOWN){
-            swipeConsumed=false;swipeX=event.getRawX();swipeY=event.getRawY();
-            swipeTracking=!splash&&root!=null&&!timelineGesture&&!swipeBlocked(root,swipeX,swipeY);
-        }
-        if(swipeConsumed){if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)swipeConsumed=false;return true;}
-        if(action==MotionEvent.ACTION_POINTER_DOWN||event.getPointerCount()>1)swipeTracking=false;
-        if(swipeTracking&&(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)){
-            float dx=event.getRawX()-swipeX,dy=event.getRawY()-swipeY;
-            if(PageSwipe.vertical(dx,dy,dp(18))||timelineGesture)swipeTracking=false;
-            else if(PageSwipe.horizontal(dx,dy,dp(70))){
-                int destination=PageSwipe.adjacent(page,Autonomy.enabled(this),dx<0);
-                swipeTracking=false;
-                if(destination!=page){
-                    MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
-                    swipeConsumed=action!=MotionEvent.ACTION_UP;selectTab(destination);return true;
-                }
+    private void recycleSwipeVelocity(){if(swipeVelocity!=null){swipeVelocity.recycle();swipeVelocity=null;}}
+    private void beginSwipe(int destination,int direction,float dx){
+        swipeOrigin=new SwipeOrigin();swipeDirection=direction;swipeWidth=pageHost.getWidth();
+        prepareTab(destination);buildPage(0);
+        root.setTranslationX(direction*swipeWidth);
+        pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
+        // Neither page receives taps/accessibility actions while in transit.
+        swipeOrigin.view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        moveSwipe(dx);
+    }
+    private void dragSwipe(float dx){
+        // Permit reversing across the start point to expose the other neighbour.
+        if(swipeOrigin!=null&&swipeDirection*dx>dp(12)){
+            int direction=-swipeDirection;
+            int destination=PageSwipe.adjacent(swipeOrigin.originalPage,Autonomy.enabled(this),direction==1);
+            if(destination!=swipeOrigin.originalPage){
+                pageHost.removeView(root);swipeOrigin.restore();swipeDirection=direction;
+                prepareTab(destination);buildPage(0);root.setTranslationX(direction*swipeWidth);
+                root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
             }
         }
-        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)swipeTracking=false;
-        return super.dispatchTouchEvent(event);
+        moveSwipe(dx);
+    }
+    private void moveSwipe(float dx){
+        if(swipeOrigin==null)return;
+        swipeDistance=PageSwipe.dragDistance(dx,swipeDirection,swipeWidth);
+        swipeOrigin.view.setTranslationX(-swipeDirection*swipeDistance);
+        root.setTranslationX(swipeDirection*(swipeWidth-swipeDistance));
+    }
+    private void settleSwipe(boolean commit,float velocity){
+        if(swipeOrigin==null||swipeAnimator!=null)return;
+        swipeTracking=false;recycleSwipeVelocity();
+        float target=commit?swipeWidth:0;
+        float remaining=Math.abs(target-swipeDistance);
+        if(remaining<1f){finishSwipe(commit);return;}
+        swipeAnimator=android.animation.ValueAnimator.ofFloat(swipeDistance,target);
+        swipeAnimator.setDuration(PageSwipe.settleDuration(remaining,swipeWidth,velocity));
+        swipeAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+        swipeAnimator.addUpdateListener(animation->moveSwipe(-swipeDirection*(Float)animation.getAnimatedValue()));
+        swipeAnimator.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator animator){swipeAnimator=null;finishSwipe(commit);}
+        });
+        swipeAnimator.start();
+    }
+    private void finishSwipe(boolean commit){
+        SwipeOrigin origin=swipeOrigin;if(origin==null)return;
+        swipeOrigin=null;swipeTracking=false;recycleSwipeVelocity();
+        boolean refresh=swipeRenderPending;swipeRenderPending=false;
+        if(commit){
+            pageHost.removeView(origin.view);root.setTranslationX(0);root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            buildNavigation();if(refresh)render();
+        }else{
+            // Rebind all live dashboard references after cancelling. Preserve
+            // original scroll position, settings sections, and collapsed cards.
+            origin.restore();buildPage(origin.scrollY);
+            pageHost.removeAllViews();pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));
+            buildNavigation();
+        }
+    }
+    private void cancelSwipeImmediately(){
+        if(swipeAnimator!=null){swipeAnimator.removeAllListeners();swipeAnimator.cancel();swipeAnimator=null;}
+        swipeTracking=false;ignoreTouchUntilUp=false;recycleSwipeVelocity();
+        if(swipeOrigin!=null)finishSwipe(false);
+        else if(swipeRenderPending){swipeRenderPending=false;render();}
+    }
+    private void releaseSwipeResources(){
+        if(swipeAnimator!=null){swipeAnimator.removeAllListeners();swipeAnimator.cancel();swipeAnimator=null;}
+        swipeOrigin=null;swipeTracking=false;swipeRenderPending=false;recycleSwipeVelocity();
+    }
+    private void flushSwipeRender(){
+        if(swipeRenderPending&&swipeOrigin==null&&!swipeTracking){swipeRenderPending=false;render();}
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        int action=event.getActionMasked();
+        if(swipeAnimator!=null||ignoreTouchUntilUp){
+            // Do not turn a tap during the settling animation into a click.
+            if(action==MotionEvent.ACTION_DOWN)ignoreTouchUntilUp=true;
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){ignoreTouchUntilUp=false;flushSwipeRender();}
+            return true;
+        }
+        if(action==MotionEvent.ACTION_DOWN){
+            swipeX=event.getRawX();swipeY=event.getRawY();recycleSwipeVelocity();
+            swipeTracking=!splash&&root!=null&&pageHost!=null&&pageHost.getWidth()>0&&!timelineGesture&&inside(root,swipeX,swipeY)&&!swipeBlocked(root,swipeX,swipeY);
+            if(swipeTracking)swipeVelocity=VelocityTracker.obtain();
+        }
+        if(swipeVelocity!=null)swipeVelocity.addMovement(event);
+        float dx=event.getRawX()-swipeX,dy=event.getRawY()-swipeY;
+        if(swipeOrigin!=null){
+            if(action==MotionEvent.ACTION_POINTER_DOWN||event.getPointerCount()>1||action==MotionEvent.ACTION_CANCEL){
+                if(action!=MotionEvent.ACTION_CANCEL)ignoreTouchUntilUp=true;settleSwipe(false,0);return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)dragSwipe(dx);
+            if(action==MotionEvent.ACTION_UP){
+                float velocity=0;if(swipeVelocity!=null){swipeVelocity.computeCurrentVelocity(1000);velocity=-swipeDirection*swipeVelocity.getXVelocity();}
+                boolean commit=PageSwipe.shouldCommit(swipeDistance,swipeWidth,velocity,dp(650),dp(24));
+                settleSwipe(commit,velocity);return true;
+            }
+            return true;
+        }
+        if(action==MotionEvent.ACTION_POINTER_DOWN||event.getPointerCount()>1){swipeTracking=false;recycleSwipeVelocity();}
+        if(swipeTracking&&(action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP)){
+            float slop=Math.max(ViewConfiguration.get(this).getScaledTouchSlop(),dp(10));
+            if(PageSwipe.vertical(dx,dy,slop*1.5f)||timelineGesture){swipeTracking=false;recycleSwipeVelocity();}
+            else if(PageSwipe.horizontal(dx,dy,slop)){
+                int direction=dx<0?1:-1;int destination=PageSwipe.adjacent(page,Autonomy.enabled(this),direction==1);
+                if(destination!=page){
+                    MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+                    beginSwipe(destination,direction,dx);
+                    if(action==MotionEvent.ACTION_UP){
+                        float velocity=0;if(swipeVelocity!=null){swipeVelocity.computeCurrentVelocity(1000);velocity=-direction*swipeVelocity.getXVelocity();}
+                        settleSwipe(PageSwipe.shouldCommit(swipeDistance,swipeWidth,velocity,dp(650),dp(24)),velocity);
+                    }
+                    return true;
+                }
+                // No wrapping at either edge. Cancel the would-be click.
+                MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(cancel);cancel.recycle();
+                swipeTracking=false;recycleSwipeVelocity();ignoreTouchUntilUp=action!=MotionEvent.ACTION_UP;
+                if(!ignoreTouchUntilUp)flushSwipeRender();
+                return true;
+            }
+        }
+        boolean end=action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL;
+        if(end){swipeTracking=false;recycleSwipeVelocity();}
+        boolean handled=super.dispatchTouchEvent(event);
+        if(end)flushSwipeRender();
+        return handled;
     }
     /** Use the full viewport when the dashboard fits; scale down only when
      * its natural minimum exceeds the available height. Never center a short

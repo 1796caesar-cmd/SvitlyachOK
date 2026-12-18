@@ -2,6 +2,8 @@ package ua.svitlyachok.app;
 
 /** Pure estimates using measured percentage points and elapsed time. No device I/O. */
 final class AutonomyMath {
+    /** Shared 0–100% vertical scale: a discharge descends on screen. */
+    static float chargeY(int percent,float top,float bottom){return bottom-(bottom-top)*Math.max(0,Math.min(100,percent))/100f;}
     static final double HOUR=3600000.0;
     static double rate(int from,int to,long elapsedMs){
         return elapsedMs>0 && from>to ? (from-to)*HOUR/elapsedMs : Double.NaN;

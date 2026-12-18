@@ -100,6 +100,11 @@ final class AutonomyLoadUi {
             long from=run==null?selectedReadings.get(0).time:Math.min(run.from,selectedReadings.get(0).time);
             a.add(card,Autonomy.smallButton(a,"Задати пристрої старої серії",()->assign(a,selected,from)),7);
         }
+        LinearLayout comparison=a.tile(a.body,false),heading=a.horizontal();
+        heading.addView(a.text("Порівняння автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(a.text(a.autonomyComparisonExpanded?"⌃":"⌄",24,a.YELLOW,true));comparison.addView(heading);
+        a.press(heading,()->{a.autonomyComparisonExpanded=!a.autonomyComparisonExpanded;a.render();});
+        if(!a.autonomyComparisonExpanded)return;
         ArrayList<AutonomyComparison.Segment> segments=new ArrayList<>();
         for(Map.Entry<String,ArrayList<Autonomy.Reading>> e:readings.entrySet()){
             ArrayList<AutonomyComparison.Sample> points=new ArrayList<>();
@@ -112,7 +117,6 @@ final class AutonomyLoadUi {
         for(AutonomyComparison.Segment s:segments)if(s.session.equals(selected)){
             anySegment=true;if(!AutonomyComparison.matches(s,segments).isEmpty())refs.add(s);
         }
-        LinearLayout comparison=a.tile(a.body,false);comparison.addView(a.text("Порівняння автономності",18,a.WHITE,true));
         if(refs.isEmpty()){
             a.add(comparison,a.text(!anySegment?"Потрібні два заміри в межах одного відомого набору пристроїв.":"Поки немає іншої серії з таким самим набором увімкнених пристроїв.",13,a.MUTED,false),7);
             return;
@@ -152,7 +156,7 @@ final class AutonomyLoadUi {
             List<AutonomyComparison.Segment> matches=AutonomyComparison.matches(reference,all);
             TextView candidate=Autonomy.smallButton(a,"Порівняти з: "+caption(a,other)+" ▾",()->choose(false));candidate.setTextSize(13);a.add(panel,candidate,5);
             a.add(panel,a.text("Знайдено відповідних проміжків: "+matches.size(),12,a.MUTED,false),5);
-            a.add(panel,a.text("Витрачено заряду від першого заміру, в.п.",12,a.MUTED,false),9);
+            a.add(panel,a.text("Заряд батареї, % · час від першого заміру",12,a.MUTED,false),9);
             a.add(panel,new ComparisonGraph(a,reference,other),5);
             LinearLayout row=a.horizontal();metrics(row,reference,a.YELLOW,"Вибрана серія");metrics(row,other,0xff75d3ff,"Для порівняння");a.add(panel,row,8);
             double x=reference.rate(),y=other.rate();
@@ -182,22 +186,22 @@ final class AutonomyLoadUi {
     }
     private static final class ComparisonGraph extends View {
         final MainActivity a;final AutonomyComparison.Segment first,second;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        ComparisonGraph(MainActivity a,AutonomyComparison.Segment first,AutonomyComparison.Segment second){super(a);this.a=a;this.first=first;this.second=second;setContentDescription("Графік витраченого заряду двох проміжків з однаковим навантаженням");}
+        ComparisonGraph(MainActivity a,AutonomyComparison.Segment first,AutonomyComparison.Segment second){super(a);this.a=a;this.first=first;this.second=second;setContentDescription("Графік залишку заряду двох проміжків з однаковим навантаженням");}
         @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(175));}
         @Override protected void onDraw(Canvas c){
-            float left=a.dp(30),right=getWidth()-a.dp(13),top=a.dp(10),bottom=getHeight()-a.dp(30);
-            if(right<=left)return;long span=Math.max(first.duration(),second.duration());int max=Math.max(20,((Math.max(first.spent(),second.spent())+19)/20)*20);
+            float left=a.dp(36),right=getWidth()-a.dp(13),top=a.dp(10),bottom=getHeight()-a.dp(30);
+            if(right<=left)return;long span=Math.max(first.duration(),second.duration());
             p.setTextSize(a.dp(10));p.setStrokeWidth(a.dp(1));
-            for(int i=0;i<=4;i++){int value=max*i/4;float y=bottom-(bottom-top)*value/max;p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(String.valueOf(value),a.dp(2),y+a.dp(3),p);}
-            drawSeries(c,first,a.YELLOW,left,right,top,bottom,span,max);drawSeries(c,second,0xff75d3ff,left,right,top,bottom,span,max);
+            for(int value:new int[]{0,25,50,75,100}){float y=AutonomyMath.chargeY(value,top,bottom);p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(value+"%",a.dp(2),y+a.dp(3),p);}
+            drawSeries(c,first,a.YELLOW,left,right,top,bottom,span);drawSeries(c,second,0xff75d3ff,left,right,top,bottom,span);
             p.setColor(a.MUTED);p.setTextSize(a.dp(10));c.drawText("0 хв",left,getHeight()-a.dp(8),p);
             String middle=MainActivity.shortDuration(span/2),end=MainActivity.shortDuration(span);
             c.drawText(middle,(left+right-p.measureText(middle))/2,getHeight()-a.dp(8),p);c.drawText(end,right-p.measureText(end),getHeight()-a.dp(8),p);
         }
-        private void drawSeries(Canvas c,AutonomyComparison.Segment s,int color,float left,float right,float top,float bottom,long span,int max){
-            float px=0,py=0;int initial=s.first().percent;
+        private void drawSeries(Canvas c,AutonomyComparison.Segment s,int color,float left,float right,float top,float bottom,long span){
+            float px=0,py=0;
             for(int i=0;i<s.samples.size();i++){
-                AutonomyComparison.Sample r=s.samples.get(i);float x=left+(right-left)*(r.time-s.first().time)/(float)Math.max(1,span),y=bottom-(bottom-top)*(initial-r.percent)/max;
+                AutonomyComparison.Sample r=s.samples.get(i);float x=left+(right-left)*(r.time-s.first().time)/(float)Math.max(1,span),y=AutonomyMath.chargeY(r.percent,top,bottom);
                 p.setColor(color);p.setStrokeWidth(a.dp(2));if(i>0)c.drawLine(px,py,x,y,p);c.drawCircle(x,y,a.dp(3),p);px=x;py=y;
             }
         }

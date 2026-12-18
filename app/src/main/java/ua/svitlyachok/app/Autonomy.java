@@ -231,7 +231,7 @@ final class Autonomy {
     }
     private static void chooseSeries(MainActivity a,List<String> keys,String selected,Map<String,ArrayList<Reading>> all,Map<String,AutonomySession> runs){
         Modal modal=new Modal(a,"Історія серій замірів");LinearLayout list=a.vertical();
-        for(String id:keys){TextView choice=a.button(label(a,id,all.get(id),runs),id.equals(selected),()->{a.autonomySession=id;a.autonomyReadingsExpanded=false;modal.dialog.dismiss();a.render();});choice.setTextSize(14);a.add(list,choice,7);}
+        for(String id:keys){TextView choice=a.button(label(a,id,all.get(id),runs),id.equals(selected),()->{a.autonomySession=id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;modal.dialog.dismiss();a.render();});choice.setTextSize(14);a.add(list,choice,7);}
         ScrollView scroll=new ScrollView(a);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
         // Keep the cancel button visible when many series are stored.
         int height=Math.min(a.dp(300),a.dp(76)*Math.max(1,keys.size()));
@@ -306,7 +306,7 @@ final class Autonomy {
         String selected=a.autonomySession;ArrayList<Reading> readings=all.get(selected);AutonomySession series=runs.get(selected);
         TextView choose=a.button(label(a,selected,readings,runs)+"  ▾",false,()->chooseSeries(a,keys,selected,all,runs));choose.setTextSize(13);
         a.add(a.body,a.text("Серія замірів",15,a.WHITE,true),12);a.add(a.body,choose,5);
-        if(running!=null&&!selected.equals(running.id))a.add(a.body,smallButton(a,"Показати поточну серію",()->{a.autonomySession=running.id;a.autonomyReadingsExpanded=false;a.render();}),5);
+        if(running!=null&&!selected.equals(running.id))a.add(a.body,smallButton(a,"Показати поточну серію",()->{a.autonomySession=running.id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.render();}),5);
         long lastDay=series!=null?series.to:readings.isEmpty()?0:readings.get(readings.size()-1).time;
         ManualOutages.Interval legacy=interval(a,selected);if(series==null&&legacy!=null)lastDay=legacy.to;
         if((series==null||!series.active())&&lastDay>=AutonomyTime.dayStart(System.currentTimeMillis(),TimeZone.getDefault())){
@@ -446,7 +446,7 @@ final class Autonomy {
             }
             write(a,data,current,mode==Mode.START?chosenId:null,t);
             if(mode==Mode.START||mode==Mode.FINISH||mode==Mode.ADD&&chosenId.equals(activeId(a)))AutonomyReminder.reset(a);
-            a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
+            if(!chosenId.equals(a.autonomySession)){a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;}a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
         });modal.show();
     }
     static final class BatteryGraph extends View {
@@ -456,9 +456,9 @@ final class Autonomy {
         @Override protected void onDraw(Canvas c){
             float left=a.dp(36),right=getWidth()-a.dp(12),top=a.dp(12),bottom=getHeight()-a.dp(27);if(right<=left)return;
             p.setTextSize(a.dp(10));p.setStrokeWidth(a.dp(1));
-            for(int pc:new int[]{0,25,50,75,100}){float y=bottom-(bottom-top)*pc/100f;p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(pc+"%",a.dp(1),y+a.dp(3),p);}
+            for(int pc:new int[]{0,25,50,75,100}){float y=AutonomyMath.chargeY(pc,top,bottom);p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(pc+"%",a.dp(1),y+a.dp(3),p);}
             long first=rows.get(0).time,last=rows.get(rows.size()-1).time;float px=0,py=0;
-            for(int i=0;i<rows.size();i++){Reading r=rows.get(i);float x=left+(right-left)*(r.time-first)/(float)Math.max(1,last-first),y=bottom-(bottom-top)*r.percent/100f;p.setColor(a.YELLOW);p.setStrokeWidth(a.dp(2));if(i>0)c.drawLine(px,py,x,y,p);c.drawCircle(x,y,a.dp(3),p);px=x;py=y;}
+            for(int i=0;i<rows.size();i++){Reading r=rows.get(i);float x=left+(right-left)*(r.time-first)/(float)Math.max(1,last-first),y=AutonomyMath.chargeY(r.percent,top,bottom);p.setColor(a.YELLOW);p.setStrokeWidth(a.dp(2));if(i>0)c.drawLine(px,py,x,y,p);c.drawCircle(x,y,a.dp(3),p);px=x;py=y;}
             p.setColor(a.MUTED);p.setTextSize(a.dp(10));String f=TimelinePanel.fmt(first,"dd.MM HH:mm"),l=TimelinePanel.fmt(last,"dd.MM HH:mm");c.drawText(f,left,getHeight()-a.dp(7),p);c.drawText(l,Math.max(left,right-p.measureText(l)),getHeight()-a.dp(7),p);
         }
     }
