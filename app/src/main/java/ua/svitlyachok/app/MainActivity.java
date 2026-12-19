@@ -24,12 +24,14 @@ public class MainActivity extends Activity {
     TextView powerValue,autonomyForecastValue,autonomyForecastDetail; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false;
     LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0, historyCategory=0, statisticsCategory=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування","Автономність"}; final String[] icons={"⌂","▤","▥","⚙","🔋"};
-    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||Store.CONNECTION_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k))&&page==4)||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
+    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||ManualOutages.KEY.equals(k)||VoltageOutages.IGNORED.equals(k))&&(page==0||page==1||page==2))||((Store.CONNECTION_HISTORY.equals(k)||Store.SCHEDULE_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k))&&page==4)||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
+    final HistoryPeriod.Selection[] historyPeriods={new HistoryPeriod.Selection(),new HistoryPeriod.Selection(),new HistoryPeriod.Selection(),new HistoryPeriod.Selection()};
+    long lastHistoryDay=-1,lastHistoryMinute=-1;
     long lastStatMinute=-1;
     final TimelinePanel.Zoom timelineZoom=new TimelinePanel.Zoom();
     boolean timelineGesture=false,timelineRenderPending=false;
     void finishTimelineGesture(){timelineGesture=false;if(timelineRenderPending){timelineRenderPending=false;h.post(this::render);}}
-    final Runnable tick=new Runnable(){public void run(){if(swipeOrigin!=null){h.postDelayed(this,1000);return;}if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}h.postDelayed(this,1000);}};
+    final Runnable tick=new Runnable(){public void run(){if(swipeOrigin!=null){h.postDelayed(this,1000);return;}if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}if(!splash&&page==1&&minute!=lastHistoryMinute){lastHistoryMinute=minute;if(TimelinePanel.dayStart(System.currentTimeMillis())!=lastHistoryDay)render();}h.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){super.onCreate(b);Store.beginConnectionHistory(this);Voltage.migrate(this);sounds=new SoundSettings(this);updater=new AppUpdater(this);tuya=new TuyaSetup(this);outages=new OutageSchedule(this);PushService.clearRetiredIntegration(this);Store.prefs(this).edit().remove("demo").remove("demo_events").remove("auto_update_check").remove("token").apply();getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);PushService.channels(this);Store.prefs(this).registerOnSharedPreferenceChangeListener(change);handleAutonomyIntent(getIntent());showSplash();h.postDelayed(()->{if(isFinishing()||isDestroyed())return;splash=false;render();if(Store.prefs(this).getBoolean("monitor_enabled",false)&&TuyaClient.hasSession(this)){try{MonitorService.start(this);}catch(RuntimeException ignored){}}},1150);}
     @Override protected void onStart(){super.onStart();h.removeCallbacks(tick);h.post(tick);if(!splash)render();ScheduleJob.sync(this);}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();AutonomyReminder.sync(this);AutonomyForecast.sync(this);if(!splash&&(page==4||page==3&&(backgroundPage||diagnosticsPage)))render();}
@@ -368,24 +370,73 @@ public class MainActivity extends Activity {
         voltageLabel.setText(!socketValues.isEmpty()?(pending?"Оновлюємо показники…":(Power.showHome(this)?"Напруга та потужність · час напруги":"Напруга · час отримання")):pending?"Оновлюємо показники…":recentError?error:known?(t>0?"Дані отримано о "+time:"Напруга · час отримання невідомий"):(powerValue!=null&&Double.isFinite(Power.value(this,Sockets.primary(this)))&&monitoring&&e!=null&&e.online?"Потужність · "+new SimpleDateFormat("HH:mm:ss",new Locale("uk","UA")).format(new Date(Power.received(this,Sockets.primary(this)))):"Напруга в мережі · немає даних"));
     }
     void statTile(LinearLayout row,String label,String value){LinearLayout l=vertical();l.setGravity(Gravity.CENTER);l.setPadding(dp(7),dp(10),dp(7),dp(10));raised(l,false,false);TextView t=text(label,14,MUTED,true);center(t);l.addView(t);TextView v=text(value,25,YELLOW,true);center(v);add(l,v,4);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(3),0,dp(3),0);row.addView(l,lp);}
-    void eventTile(ArrayList<Store.Event>a,int i){Store.Event e=a.get(i);boolean manual=ManualOutages.isMarked(ManualOutages.marked(this),a,e.online?i-1:i);LinearLayout l=tile(body,false);l.addView(text(manual?(e.online?"Розетку під’єднано":"Розетку від’єднано"):e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло",17,manual?ManualOutages.COLOR:WHITE,true));
+    void eventTile(ArrayList<Store.Event>a,int i,Set<String> manualPairs,Map<String,VoltageOutagePolicy.Evidence> voltagePairs){
+        Store.Event e=a.get(i);int pair=e.online?i-1:i;
+        boolean manual=ManualOutages.isMarked(manualPairs,a,pair);VoltageOutagePolicy.Evidence voltage=manual?null:VoltageOutages.evidence(voltagePairs,a,pair);
+        LinearLayout l=tile(body,false);
+        String title=manual?(e.online?"Розетку під’єднано":"Розетку від’єднано"):voltage!=null?(e.online?"Живлення відновлено":"Відключення через напругу"):e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло";
+        l.addView(text(title,17,manual?ManualOutages.COLOR:voltage!=null?VoltageOutages.COLOR:WHITE,true));
         if(manual)add(l,text("Ручне відключення · виключено зі статистики",13,ManualOutages.COLOR,true),4);
+        if(voltage!=null)add(l,text("Ймовірно через напругу · "+VoltageOutages.detail(voltage),13,VoltageOutages.COLOR,true),4);
         LinearLayout line=horizontal();TextView when=text(date(e.time),13,MUTED,false);when.setMaxLines(1);when.setHorizontallyScrolling(false);when.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);line.addView(when,new LinearLayout.LayoutParams(0,dp(23),1));
-        if(!manual&&e.online&&i>0&&!a.get(i-1).online&&!e.snapshot&&!a.get(i-1).snapshot){long[] st=TimelinePanel.outageStats(this,a,TimelinePanel.marks(this),a.get(i-1).time,e.time,System.currentTimeMillis());TextView dur=text("Без світла: "+(st[2]==0?"—":TimelinePanel.outageDuration(st[0])),13,YELLOW,true);dur.setMaxLines(1);dur.setHorizontallyScrolling(false);dur.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);dur.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(23),1);lp.leftMargin=dp(4);line.addView(dur,lp);}
-        add(l,line,5);if(e.snapshot)add(l,text("Час перевірки, не точний час зміни",12,MUTED,false),4);}
+        if(!manual&&e.online&&i>0&&!a.get(i-1).online&&!e.snapshot&&!a.get(i-1).snapshot){
+            long[] st=TimelinePanel.outageStats(a,TimelinePanel.marks(this),a.get(i-1).time,e.time,System.currentTimeMillis(),manualPairs,voltagePairs);
+            String duration=voltage!=null?"Офлайн: "+TimelinePanel.outageDuration(e.time-a.get(i-1).time):"Без світла: "+(st[2]==0?"—":TimelinePanel.outageDuration(st[0]));
+            TextView dur=text(duration,13,voltage!=null?VoltageOutages.COLOR:YELLOW,true);dur.setMaxLines(1);dur.setHorizontallyScrolling(false);dur.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);dur.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(23),1);lp.leftMargin=dp(4);line.addView(dur,lp);}
+        add(l,line,5);if(e.snapshot)add(l,text("Час перевірки, не точний час зміни",12,MUTED,false),4);
+    }
     void voltageEventTile(Voltage.Event e){LinearLayout l=tile(body,false);l.addView(text(Sockets.name(this,e.id)+" · "+Voltage.title(e.zone)+" · "+Voltage.format(e.volts),17,e.zone==0?0xff9ee8a5:0xffff7777,true));add(l,text(date(e.time)+(e.zone==0?"":" · поріг "+e.limit+" В"),13,MUTED,false),5);}
     void categoryButtons(String[] labels,int selected,java.util.function.IntConsumer choose){
         LinearLayout row=horizontal();for(int i=0;i<labels.length;i++){final int j=i;TextView b=button(labels[i],selected==i,()->{if(contentScroll!=null)contentScroll.scrollTo(0,0);choose.accept(j);render();});b.setTextSize(14);b.setMinHeight(dp(42));b.setPadding(dp(3),dp(7),dp(3),dp(7));b.setSingleLine(true);b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(dp(2),0,dp(2),0);row.addView(b,lp);}add(body,row,5);
     }
     void emptyHistory(String message){LinearLayout l=tile(body,false);l.addView(text("Історія ще порожня",19,WHITE,true));add(l,text(message,14,MUTED,false),8);}
+    private HistoryPeriod.Range historyFilter(){
+        HistoryPeriod.Selection selection=historyPeriods[historyCategory];
+        long now=System.currentTimeMillis();lastHistoryDay=TimelinePanel.dayStart(now);lastHistoryMinute=now/60000;
+        categoryButtons(new String[]{"День","Тиждень","Місяць","Усі"},selection.period,selection::select);
+        HistoryPeriod.Range range=selection.range(now);
+        if(selection.period!=HistoryPeriod.ALL){
+            LinearLayout nav=horizontal();nav.setGravity(Gravity.CENTER_VERTICAL);
+            nav.addView(button("‹",false,()->{if(contentScroll!=null)contentScroll.scrollTo(0,0);selection.previous();render();}),new LinearLayout.LayoutParams(dp(44),-2));
+            String label=selection.period==HistoryPeriod.DAY?TimelinePanel.fmt(range.from,"dd MMMM yyyy"):TimelinePanel.fmt(range.from,"dd.MM")+" – "+TimelinePanel.fmt(range.to-1,"dd.MM.yyyy");
+            TextView title=text(label,15,WHITE,true);center(title);title.setGravity(Gravity.CENTER);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+            TextView next=button("›",false,()->{if(contentScroll!=null)contentScroll.scrollTo(0,0);selection.next();render();});
+            next.setEnabled(selection.offset<0);next.setAlpha(selection.offset<0?1f:.4f);nav.addView(next,new LinearLayout.LayoutParams(dp(44),-2));add(body,nav,7);
+        }
+        return range;
+    }
     void history(){
-        categoryButtons(new String[]{"Світло","Напруга","Зв’язок"},historyCategory,j->historyCategory=j);
-        if(historyCategory==0){ArrayList<Store.Event> a=events();if(a.isEmpty())emptyHistory("Тут з’являться події електропостачання.");for(int i=a.size()-1;i>=0;i--)eventTile(a,i);return;}
-        if(historyCategory==1){ArrayList<Voltage.Event> a=Voltage.events(this);if(a.isEmpty())emptyHistory("Тут з’являться сповіщення про напругу та її нормалізацію.");for(int i=a.size()-1;i>=0;i--)voltageEventTile(a.get(i));return;}
-        ArrayList<Store.ConnectionEvent> a=Store.connections(this);for(int i=a.size()-1;i>=0;i--){Store.ConnectionEvent e=a.get(i);LinearLayout l=tile(body,false);l.addView(text(e.title,17,e.restored?0xff9ee8a5:YELLOW,true));add(l,text(date(e.time),13,MUTED,false),5);if(!e.body.isEmpty())add(l,text(e.body,13,WHITE,false),5);}
-        long cutoff=Store.prefs(this).getLong(Store.CONNECTION_START,0);ArrayList<TimelinePanel.Mark> marks=TimelinePanel.marks(this);boolean header=false;
-        for(int i=marks.size()-1;i>=1;i--){TimelinePanel.Mark m=marks.get(i);if(m.t>=cutoff)continue;if(!header){add(body,text("Попередні записи доступності моніторингу (не журнал сповіщень)",13,MUTED,true),12);header=true;}LinearLayout l=tile(body,false);l.addView(text(m.live?"Моніторинг відновлено":"Моніторинг недоступний",16,m.live?0xff9ee8a5:YELLOW,true));add(l,text(date(m.t),13,MUTED,false),5);}
-        if(a.isEmpty()&&!header)emptyHistory("Тут з’являться сповіщення про втрату та відновлення зв’язку з моніторингом.");
+        categoryButtons(new String[]{"Світло","Напруга","Зв’язок","Графіки"},historyCategory,j->historyCategory=j);
+        HistoryPeriod.Range range=historyFilter();
+        boolean found=false;
+        if(historyCategory==0){
+            ArrayList<Store.Event> all=events();Set<String> manual=ManualOutages.marked(this);Map<String,VoltageOutagePolicy.Evidence> voltage=VoltageOutages.classify(this,all,manual);
+            // Preserve the preceding outage event even if it is outside the selected period.
+            for(int i=all.size()-1;i>=0;i--)if(range.contains(all.get(i).time)){eventTile(all,i,manual,voltage);found=true;}
+        }else if(historyCategory==1){
+            ArrayList<Voltage.Event> all=Voltage.events(this);all.sort(Comparator.comparingLong((Voltage.Event e)->e.time).reversed());
+            for(Voltage.Event e:all)if(range.contains(e.time)){voltageEventTile(e);found=true;}
+        }else if(historyCategory==2){
+            ArrayList<Store.ConnectionEvent> all=Store.connections(this);all.sort(Comparator.comparingLong((Store.ConnectionEvent e)->e.time).reversed());
+            for(Store.ConnectionEvent e:all)if(range.contains(e.time)){
+                LinearLayout l=tile(body,false);l.addView(text(e.title,17,e.restored?0xff9ee8a5:YELLOW,true));add(l,text(date(e.time),13,MUTED,false),5);if(!e.body.isEmpty())add(l,text(e.body,13,WHITE,false),5);found=true;
+            }
+            long cutoff=Store.prefs(this).getLong(Store.CONNECTION_START,0);ArrayList<TimelinePanel.Mark> marks=TimelinePanel.marks(this);boolean header=false;
+            for(int i=marks.size()-1;i>=1;i--){
+                TimelinePanel.Mark m=marks.get(i);if(m.t>=cutoff||!range.contains(m.t))continue;
+                if(!header){add(body,text("Попередні записи доступності моніторингу (не журнал сповіщень)",13,MUTED,true),12);header=true;}
+                LinearLayout l=tile(body,false);l.addView(text(m.live?"Моніторинг відновлено":"Моніторинг недоступний",16,m.live?0xff9ee8a5:YELLOW,true));add(l,text(date(m.t),13,MUTED,false),5);found=true;
+            }
+        }else{
+            ArrayList<Store.ScheduleEvent> all=Store.schedules(this);all.sort(Comparator.comparingLong((Store.ScheduleEvent e)->e.time).reversed());
+            for(Store.ScheduleEvent e:all)if(range.contains(e.time)){
+                LinearLayout l=tile(body,false);l.addView(text("⚡  "+e.title,17,YELLOW,true));add(l,text(date(e.time),13,MUTED,false),5);if(!e.body.isEmpty())add(l,text(e.body,14,WHITE,false),7);found=true;
+            }
+        }
+        if(!found){
+            String message=historyCategory==0?"Подій електропостачання немає.":historyCategory==1?"Сповіщень про напругу немає.":historyCategory==2?"Сповіщень про втрату та відновлення зв’язку немає.":"Сповіщень про зміну або публікацію графіка немає.";
+            if(historyPeriods[historyCategory].period==HistoryPeriod.ALL)emptyHistory(message);else{LinearLayout l=tile(body,false);l.addView(text("За вибраний період немає подій",18,WHITE,true));}
+        }
     }
     void voltageSettings(LinearLayout parent){
         Switch powerMonitor=new Switch(this);powerMonitor.setText("Моніторинг споживання");powerMonitor.setTextColor(WHITE);powerMonitor.setTextSize(16);powerMonitor.setChecked(Power.enabled(this));add(parent,powerMonitor,8);

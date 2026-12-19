@@ -10,6 +10,31 @@ final class Store {
     static synchronized void beginConnectionHistory(Context c){if(!prefs(c).contains(CONNECTION_START))prefs(c).edit().putLong(CONNECTION_START,System.currentTimeMillis()).apply();}
     static synchronized ArrayList<ConnectionEvent> connections(Context c){ArrayList<ConnectionEvent> list=new ArrayList<>();try{JSONArray arr=new JSONArray(prefs(c).getString(CONNECTION_HISTORY,"[]"));for(int i=0;i<arr.length();i++){JSONObject e=arr.getJSONObject(i);list.add(new ConnectionEvent(e.getLong("t"),e.getBoolean("restored"),e.getString("title"),e.optString("body")));}}catch(JSONException ignored){}return list;}
     static synchronized void connectionNotice(Context c,boolean restored,String title,String body){beginConnectionHistory(c);try{JSONArray arr=new JSONArray(prefs(c).getString(CONNECTION_HISTORY,"[]"));arr.put(new JSONObject().put("t",System.currentTimeMillis()).put("restored",restored).put("title",title).put("body",body==null?"":body));prefs(c).edit().putString(CONNECTION_HISTORY,arr.toString()).apply();}catch(JSONException ignored){}}
+    // Notification history is deliberately separate from real power events and statistics.
+    static final String SCHEDULE_HISTORY="schedule_notice_history_v1";
+    static final class ScheduleEvent {
+        final long time;final String title,body;
+        ScheduleEvent(long t,String a,String b){time=t;title=a;body=b;}
+    }
+    static synchronized ArrayList<ScheduleEvent> schedules(Context c){
+        ArrayList<ScheduleEvent> result=new ArrayList<>();
+        try{
+            JSONArray arr=new JSONArray(prefs(c).getString(SCHEDULE_HISTORY,"[]"));
+            for(int i=0;i<arr.length();i++){
+                JSONObject e=arr.optJSONObject(i);if(e==null)continue;
+                long t=e.optLong("t",0);String title=e.optString("title");
+                if(t>0&&!title.isEmpty())result.add(new ScheduleEvent(t,title,e.optString("body","")));
+            }
+        }catch(JSONException ignored){}
+        return result;
+    }
+    static synchronized void scheduleNotice(Context c,String title,String body){
+        try{
+            JSONArray arr=new JSONArray(prefs(c).getString(SCHEDULE_HISTORY,"[]"));
+            arr.put(new JSONObject().put("t",System.currentTimeMillis()).put("title",title).put("body",body==null?"":body));
+            prefs(c).edit().putString(SCHEDULE_HISTORY,arr.toString()).apply();
+        }catch(JSONException ignored){}
+    }
     static final class Event { final long time; final boolean online, snapshot; Event(long t,boolean o,boolean s){time=t;online=o;snapshot=s;} }
     static synchronized ArrayList<Event> events(Context c){
         ArrayList<Event> a=new ArrayList<>();

@@ -12,6 +12,11 @@ public class ScheduleJob extends JobService {
     static final String NOTIFY_TOMORROW="outage_notify_tomorrow";
     // New marker: older versions could mark a notification as sent even if another event replaced it.
     private static final String TOMORROW_SENT="outage_tomorrow_sent_v2/";
+    // Only actual posted publication/change notices enter schedule history.
+    private static boolean scheduleNotice(Context c,String title,String body){
+        if(!PushService.notice(c,PushService.SCHEDULE,title,body))return false;
+        Store.scheduleNotice(c,title,body);return true;
+    }
     // All callers share the same lock to prevent duplicate notifications.
     private static synchronized void notifyTomorrow(Context c,String group,String raw,long now){
         SharedPreferences p=Store.prefs(c);
@@ -26,7 +31,7 @@ public class ScheduleJob extends JobService {
         dateFormat.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));
         String label=dateFormat.format(new Date(tomorrow));
         String body=label+" · підчерга "+group+"\n"+describe(plan);
-        if(PushService.notice(c,PushService.SCHEDULE,"Опубліковано графік на завтра",body))
+        if(scheduleNotice(c,"Опубліковано графік на завтра",body))
             p.edit().putString(key,date).apply();
     }
     private static synchronized void notifyCachedTomorrow(Context c){
@@ -119,7 +124,7 @@ public class ScheduleJob extends JobService {
         if(sig.equals(baseline)){e.remove(key+"pending").apply();return;}
         if(!sig.equals(p.getString(key+"pending",null))){e.putString(key+"pending",sig).apply();return;}
         String dayLabel=OutageSchedule.day(date).equals(OutageSchedule.day(now))?"Сьогодні":"Завтра";
-        if(PushService.notice(c,PushService.SCHEDULE,"Графік відключень змінено",dayLabel+" · підчерга "+group+"\nБуло: "+p.getString(key+"body","")+"\nСтало: "+body))
+        if(scheduleNotice(c,"Графік відключень змінено",dayLabel+", "+TimelinePanel.fmt(date,"dd.MM.yyyy")+" · підчерга "+group+"\nБуло: "+p.getString(key+"body","")+"\nСтало: "+body))
             e.putString(key+"base",sig).putString(key+"body",body).remove(key+"pending").apply();
     }
     static synchronized void accept(Context c,String group,String raw){
