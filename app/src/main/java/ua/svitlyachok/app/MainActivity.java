@@ -374,7 +374,7 @@ public class MainActivity extends Activity {
         Store.Event e=a.get(i);int pair=e.online?i-1:i;
         boolean manual=ManualOutages.isMarked(manualPairs,a,pair);VoltageOutagePolicy.Evidence voltage=manual?null:VoltageOutages.evidence(voltagePairs,a,pair);
         LinearLayout l=tile(body,false);
-        String title=manual?(e.online?"Розетку під’єднано":"Розетку від’єднано"):voltage!=null?(e.online?"Живлення відновлено":"Відключення через напругу"):e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло";
+        String title=manual?(e.online?"Розетку під’єднано":"Розетку від’єднано"):voltage!=null?(e.online?"🟢  Живлення відновлено":"🔴  Відключення через напругу"):e.snapshot?(e.online?"🟢  Виявлено онлайн":"🔴  Виявлено офлайн"):e.online?"🟢  Світло з’явилося":"🔴  Світло зникло";
         l.addView(text(title,17,manual?ManualOutages.COLOR:voltage!=null?VoltageOutages.COLOR:WHITE,true));
         if(manual)add(l,text("Ручне відключення · виключено зі статистики",13,ManualOutages.COLOR,true),4);
         if(voltage!=null)add(l,text(VoltageOutages.description(voltage),13,VoltageOutages.COLOR,true),4);

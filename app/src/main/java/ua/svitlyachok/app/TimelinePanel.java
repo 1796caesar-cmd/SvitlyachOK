@@ -86,19 +86,21 @@ final class TimelinePanel {
                 if(observed==0&&!v.complete)continue;any=true;int color=v.manual?ManualOutages.COLOR:v.voltage!=null?VoltageOutages.COLOR:a.YELLOW;
                 LinearLayout row=a.horizontal();row.setGravity(Gravity.CENTER_VERTICAL);TextView hours=a.text(fmt(f,"HH:mm")+" – "+(t==plus(first,1)?"24:00":fmt(t,"HH:mm")),14,color,true);a.center(hours);row.addView(hours,new LinearLayout.LayoutParams(0,-2,1.05f));
                 if(v.complete){
-                    LinearLayout choices=a.vertical();
-                    TextView manualButton=a.button(v.manual?"Зняти позначку ручного відключення":"Позначити як ручне відключення",false,()->{
+                    LinearLayout choices=a.horizontal();
+                    TextView manualButton=a.button(v.manual?"Зняти\nручне":"Ручне",false,()->{
                         if(v.manual){ManualOutages.set(a,v.from,v.to,false);a.render();}
                         else new android.app.AlertDialog.Builder(a).setTitle("Ручне відключення").setMessage("Підтверджуєте, що світло було, а розетку від’єднали вручну? Період не буде враховано як відключення світла.").setNegativeButton("Скасувати",null).setPositiveButton("Позначити",(d,w)->{ManualOutages.set(a,v.from,v.to,true);a.render();}).show();
                     });
-                    causeButton(a,manualButton,v.manual?ManualOutages.COLOR:a.WHITE);choices.addView(manualButton,new LinearLayout.LayoutParams(-1,-2));
-                    TextView voltageButton=a.button(v.voltage!=null?"Зняти позначку напруги":"Позначити як відключення через напругу",false,()->{
+                    causeButton(a,manualButton,v.manual?ManualOutages.COLOR:a.WHITE);manualButton.setContentDescription(v.manual?"Зняти позначку ручного відключення":"Позначити як ручне відключення");
+                    choices.addView(manualButton,new LinearLayout.LayoutParams(0,-2,1f));
+                    TextView voltageButton=a.button(v.voltage!=null?"Зняти\nнапругу":"Через\nнапругу",false,()->{
                         if(v.voltage!=null)new android.app.AlertDialog.Builder(a).setTitle("Зняти позначку напруги?").setMessage("Цей інтервал знову враховуватиметься як звичайне відключення світла.").setNegativeButton("Скасувати",null).setPositiveButton("Зняти",(d,w)->{VoltageOutages.dismiss(a,v.from,v.to,true);a.render();}).show();
                         else new android.app.AlertDialog.Builder(a).setTitle("Відключення через напругу").setMessage("Позначити цей інтервал як відключення через напругу? Він не буде враховуватися як звичайне відключення електропостачання.").setNegativeButton("Скасувати",null).setPositiveButton("Позначити",(d,w)->{VoltageOutages.setManual(a,v.from,v.to);a.render();}).show();
                     });
-                    causeButton(a,voltageButton,v.voltage!=null?VoltageOutages.COLOR:a.WHITE);a.add(choices,voltageButton,4);
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1.8f);lp.setMargins(a.dp(4),0,a.dp(4),0);row.addView(choices,lp);
-                }else{TextView ongoing=a.text("Триває",12,a.MUTED,false);a.center(ongoing);row.addView(ongoing,new LinearLayout.LayoutParams(0,-2,1.8f));}
+                    causeButton(a,voltageButton,v.voltage!=null?VoltageOutages.COLOR:a.WHITE);voltageButton.setContentDescription(v.voltage!=null?"Зняти позначку напруги":"Позначити як відключення через напругу");
+                    LinearLayout.LayoutParams voltageLp=new LinearLayout.LayoutParams(0,-2,1f);voltageLp.leftMargin=a.dp(3);choices.addView(voltageButton,voltageLp);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,2.2f);lp.setMargins(a.dp(3),0,a.dp(3),0);row.addView(choices,lp);
+                }else{TextView ongoing=a.text("Триває",12,a.MUTED,false);a.center(ongoing);row.addView(ongoing,new LinearLayout.LayoutParams(0,-2,2.2f));}
                 TextView duration=a.text(observed==0&&!v.manual?"—":outageDuration(observed),14,color,true);duration.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);row.addView(duration,new LinearLayout.LayoutParams(0,-2,.9f));a.add(list,row,9);
                 if(v.voltage!=null)a.add(list,a.text(VoltageOutages.description(v.voltage),12,VoltageOutages.COLOR,false),3);
                 else if(v.complete&&!v.manual&&dismissed.contains(ManualOutages.key(v.from,v.to)))a.add(list,a.button("Дозволити автоматичну позначку напруги",false,()->{VoltageOutages.dismiss(a,v.from,v.to,false);a.render();}),4);
@@ -107,7 +109,7 @@ final class TimelinePanel {
         }
         a.add(a.body,a.text("План — останній збережений графік; темний колір включає можливі відключення за графіком. Порожня ділянка — немає даних. Прогалини зв’язку до 5 хв між однаковими статусами об’єднано на графіку, у підсумках і списку відключень. Ручні та напругові позначки не змінюють первинну історію. Автоматична позначка напруги — ймовірний збіг: підтверджене відключення до 10 хв і вихід за поріг будь-якої підключеної розетки за 2 хв до або в першу хвилину після початку відключення. Стрибок у тій самій хвилині враховується навіть за іншого порядку надходження подій. Ручна позначка не залежить від цих умов. Підтверджене повернення світла не об’єднується. Час за статусом розетки може відрізнятись від фактичного.",12,a.MUTED,false),10);
     }
-    private static void causeButton(MainActivity a,TextView button,int color){button.setTextSize(11);button.setTextColor(color);button.setPadding(a.dp(5),a.dp(5),a.dp(5),a.dp(5));button.setMinHeight(a.dp(44));}
+    private static void causeButton(MainActivity a,TextView button,int color){button.setTextSize(11);button.setTextColor(color);button.setPadding(a.dp(3),a.dp(5),a.dp(3),a.dp(5));button.setMinHeight(a.dp(48));}
     static class Bar extends View {
         final MainActivity a;final List<Segment> ss;final List<Bar> peers;final long first,last,now;final boolean detail;
         final Paint p=new Paint(3);final Zoom zoom;final ScaleGestureDetector pinch;final GestureDetector gestures;
