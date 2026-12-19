@@ -15,10 +15,19 @@ final class ManualOutages {
     static String key(long f,long t){return f+":"+t;}
     static Set<String> marked(Context c){return new HashSet<>(Store.prefs(c).getStringSet(KEY,Collections.emptySet()));}
     static boolean isMarked(Set<String> marks,List<Store.Event> events,int i){return i>=0&&i+1<events.size()&&!events.get(i).online&&events.get(i+1).online&&marks.contains(key(events.get(i).time,events.get(i+1).time));}
+    static boolean validPair(List<Store.Event> events,long from,long to){
+        if(from<=0||to<=from)return false;
+        for(int i=0;i+1<events.size();i++)if(!events.get(i).online&&events.get(i+1).online&&events.get(i).time==from&&events.get(i+1).time==to)return true;
+        return false;
+    }
     static synchronized void set(Context c,long from,long to,boolean value){
-        Set<String> marks=marked(c);String key=key(from,to);
-        if(value){ArrayList<Store.Event> events=Store.events(c);boolean valid=false;for(int i=0;i+1<events.size();i++)if(!events.get(i).online&&events.get(i+1).online&&events.get(i).time==from&&events.get(i+1).time==to){valid=true;break;}if(!valid)return;marks.add(key);}else marks.remove(key);
-        Store.prefs(c).edit().putStringSet(KEY,marks).apply();
+        Set<String> marks=marked(c),user=VoltageOutages.userMarked(c),dismissed=VoltageOutages.ignored(c);String key=key(from,to);
+        if(value){
+            if(!validPair(Store.events(c),from,to))return;
+            marks.add(key);
+            if(user.remove(key))dismissed.add(key);
+        }else marks.remove(key);
+        Store.prefs(c).edit().putStringSet(KEY,marks).putStringSet(VoltageOutages.USER,user).putStringSet(VoltageOutages.IGNORED,dismissed).apply();
     }
     static ArrayList<Interval> intervals(List<Store.Event> events,Set<String> marks,long now){return intervals(events,marks,Collections.emptyMap(),now);}
     static ArrayList<Interval> intervals(List<Store.Event> events,Set<String> marks,Map<String,VoltageOutagePolicy.Evidence> voltage,long now){

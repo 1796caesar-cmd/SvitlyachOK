@@ -37,7 +37,7 @@ final class PowerStats {
         section(a,"Загальне споживання · "+Sockets.name(a,a.powerSocket),all,end-first);
         section(a,"☀ Період зі світлом",on,onMs);
         section(a,"☾ Період без світла",off,offMs);
-        if(voltageMs>0)section(a,"⚠ Ймовірно через напругу",voltageTotal,voltageMs);
+        if(voltageMs>0)section(a,"⚠ Через напругу",voltageTotal,voltageMs);
         if(unknown.covered>0)section(a,"Невідомий стан світла",unknown,unknownMs);
         LinearLayout heading=a.tile(a.body,false);heading.addView(a.text("Окремі відключення",18,a.WHITE,true));
         // Group coverage fragments belonging to the same OFF event. Never classify unknown fragments as outages.
