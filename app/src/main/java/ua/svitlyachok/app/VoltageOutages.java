@@ -40,14 +40,16 @@ final class VoltageOutages {
         }
         for(List<VoltageOutagePolicy.Evidence> points:byDevice.values())points.sort(Comparator.comparingLong(e->e.time));
         List<VoltageOutagePolicy.Candidate> candidates=new ArrayList<>();
-        for(int i=1;i+1<events.size();i++){
-            Store.Event before=events.get(i-1),off=events.get(i),on=events.get(i+1);
-            if(!before.online||off.online||!on.online)continue;
+        for(int i=0;i+1<events.size();i++){
+            Store.Event off=events.get(i),on=events.get(i+1);
+            if(off.online||!on.online||(i>0&&!events.get(i-1).online))continue;
+            if(i==0&&!off.snapshot)continue;
             String key=ManualOutages.key(off.time,on.time);
-            // Reconciled snapshots do not establish exact boundaries; the user can mark them instead.
+            // Also allow short observed OFF/ON pairs from snapshots. Their original
+            // observation timestamps remain unchanged and are shown as approximate.
             for(List<VoltageOutagePolicy.Evidence> points:byDevice.values())
-                for(VoltageOutagePolicy.Evidence evidence:VoltageOutagePolicy.candidates(off.time,on.time,!off.snapshot&&!on.snapshot,points))
-                    candidates.add(new VoltageOutagePolicy.Candidate(key,off.time,evidence));
+                for(VoltageOutagePolicy.Evidence evidence:VoltageOutagePolicy.candidates(off.time,on.time,points))
+                    candidates.add(new VoltageOutagePolicy.Candidate(key,off.time,on.time,evidence));
         }
         Map<String,VoltageOutagePolicy.Evidence> result=VoltageOutagePolicy.assign(candidates);
         for(String key:manual)result.remove(key);
