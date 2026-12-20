@@ -137,7 +137,7 @@ public class MonitorService extends Service {
     }
     private void publishStatus(String s,boolean live){
         visibleConnected=live;
-        if(!live)StationRecharge.interrupt(this);
+        StationRecharge.coverage(this,live);
         Store.prefs(this).edit().putString("monitor_status",s).apply();
         getSystemService(NotificationManager.class).notify(1901,note(live,false));
         AutonomyForecast.sync(this);
@@ -171,7 +171,7 @@ public class MonitorService extends Service {
             else {TimelinePanel.coverage(this,false);publishStatus(s,false);}
         }
     }
-    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(visibleConnected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){Voltage.clearCurrent(this);TimelinePanel.begin(this);stopped=false;watchNetwork();secondary.start();scheduleExecutor.scheduleWithFixedDelay(()->ScheduleJob.refreshFromMonitor(this,false),0,5,TimeUnit.SECONDS);worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
+    @Override public int onStartCommand(Intent i,int flags,int id){NotificationChannel ch=new NotificationChannel(CHANNEL,"Фоновий моніторинг",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);startForeground(1901,worker==null?note(false,true):note(visibleConnected,false));if(!Store.prefs(this).getBoolean("monitor_enabled",false)||!TuyaClient.hasSession(this)||Store.prefs(this).getString("device_id","").isEmpty()){stopSelf();return START_NOT_STICKY;}if(worker==null){StationRecharge.requestHistory(this,false);Voltage.clearCurrent(this);TimelinePanel.begin(this);stopped=false;watchNetwork();secondary.start();scheduleExecutor.scheduleWithFixedDelay(()->ScheduleJob.refreshFromMonitor(this,false),0,5,TimeUnit.SECONDS);worker=new Thread(this::loop,"tuya-monitor");worker.start();watchdog.start();}return START_STICKY;}
     boolean active(String id){return !stopped&&Store.prefs(this).getBoolean("monitor_enabled",false)&&id.equals(Store.prefs(this).getString("device_id",""));}
     static String outageDuration(long ms){
         long minutes=Math.max(0L,ms)/60000L;
@@ -291,13 +291,14 @@ public class MonitorService extends Service {
         }}
         if(!stopped)stopSelf();}
     @Override public synchronized void onDestroy(){
-        stopped=true;connected=false;visibleConnected=false;StationRecharge.interrupt(this);AutonomyForecast.monitorStopped(this);
+        stopped=true;connected=false;visibleConnected=false;AutonomyForecast.monitorStopped(this);
         Power.reset(this);
         if(networkCallback!=null){try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}
         scheduleExecutor.shutdownNow();secondary.stop();synchronized(retryLock){retryLock.notifyAll();}
         Store.prefs(this).edit().remove(MQTT_RETRY).remove(REST_RETRY).apply();voltageRequested.set(false);voltageBusy=false;voltageResult="";
         graceHandler.removeCallbacks(graceExpired);watchdog.stop();voltageExecutor.shutdownNow();
         if(grace.pending())TimelinePanel.coverageAt(this,false,grace.lossWall);else TimelinePanel.coverage(this,false);
+        if(Store.prefs(this).getBoolean("monitor_enabled",false))StationRecharge.coverage(this,false);else StationRecharge.interrupt(this);
         grace.reset();if(worker!=null)worker.interrupt();
         Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();
     }

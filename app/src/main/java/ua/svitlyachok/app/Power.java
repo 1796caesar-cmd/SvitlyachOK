@@ -20,7 +20,7 @@ final class Power {
         if(id==null||id.isEmpty())return;
         PowerMath.Sample old=current.remove(id);long t=Math.min(System.currentTimeMillis(),at>0?at:System.currentTimeMillis());
         blocked.put(id,Math.max(t,blocked.getOrDefault(id,0L)));
-        if(old!=null||force)PowerSamples.record(c,id,t,Double.NaN,0);
+        if(old!=null||force){PowerSamples.record(c,id,t,Double.NaN,0);StationRecharge.powerBreak(c,id,t);}
     }
     static synchronized void reset(Context c){long now=System.currentTimeMillis();for(Sockets.Device d:Sockets.all(c))invalidate(c,d.id,now,true);current.clear();}
     static synchronized boolean sample(Context c,String id,double watts,long t){

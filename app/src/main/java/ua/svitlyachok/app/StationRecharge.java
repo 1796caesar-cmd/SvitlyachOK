@@ -3,46 +3,51 @@ package ua.svitlyachok.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.*;
 
 /** Observes existing power readings and grid events; never requests telemetry or controls the station. */
 final class StationRecharge {
     static final String ENABLED="station_recharge_enabled_v1", WATTS="station_recharge_watts_v1", SUMMARY="station_recharge_summary_v1";
-    private static final String STATE="station_recharge_state_v1";
+    private static final String STATE="station_recharge_state_v1", HISTORY_CONFIG="station_recharge_history_v2", HISTORY_AT="station_recharge_history_at_v2", HISTORY_ROWS="station_recharge_history_rows_v2";
+    static final String LOSS_MINUTES="station_recharge_loss_minutes_v2";
+    private static final AtomicBoolean importing=new AtomicBoolean();
     static boolean enabled(Context c){return Store.prefs(c).getBoolean(ENABLED,true);}
     static int threshold(Context c){return Math.max(RechargeCycleMath.MIN_WATTS,Math.min(RechargeCycleMath.MAX_WATTS,Store.prefs(c).getInt(WATTS,RechargeCycleMath.DEFAULT_WATTS)));}
+    static int gapMinutes(Context c){return Math.max(0,Math.min(60,Store.prefs(c).getInt(LOSS_MINUTES,5)));}
+    private static long tolerance(Context c){return gapMinutes(c)*60_000L;}
     private static boolean tracking(Context c){return enabled(c)&&Autonomy.enabled(c)&&Power.enabled(c)&&Store.prefs(c).getBoolean("monitor_enabled",false);}
     private static String key(String id){return Sockets.key(id,STATE);}
     private static RechargeCycleMath.State read(Context c,String id){
         RechargeCycleMath.State s=new RechargeCycleMath.State();
-        s.threshold=threshold(c);if(id.isEmpty())return s;
+        s.threshold=threshold(c);s.gapLimit=tolerance(c);if(id.isEmpty())return s;
         try{
             JSONObject o=new JSONObject(Store.prefs(c).getString(key(id),"{}"));
             s.threshold=o.optInt("threshold",threshold(c));s.kind=o.optInt("kind");s.outagePercent=o.optInt("outagePercent",-1);
             s.full=o.optLong("full");s.lastSample=o.optLong("last");s.lastGap=o.optLong("gap");s.charging=o.optLong("charging");
             s.lowSince=o.optLong("low");s.idle=o.optLong("idle");s.outageAt=o.optLong("outageAt");s.outageFull=o.optLong("outageFull");
-            s.continuous=o.optBoolean("continuous");s.afterOutage=o.optBoolean("afterOutage");s.outageUncertain=o.optBoolean("outageUncertain");s.unverified=o.optBoolean("unverified");
+            s.continuous=o.optBoolean("continuous");s.afterOutage=o.optBoolean("afterOutage");s.outageUncertain=o.optBoolean("outageUncertain");s.unverified=o.optBoolean("unverified");s.lossAt=o.optLong("lossAt");s.dataAt=o.optLong("dataAt");s.missing=o.optLong("missing");
             JSONArray rows=o.optJSONArray("cycles");
             if(rows!=null)for(int i=Math.max(0,rows.length()-RechargeCycleMath.MAX_HISTORY);i<rows.length();i++){
                 JSONObject r=rows.optJSONObject(i);if(r==null)continue;
                 long from=r.optLong("from"),to=r.optLong("to"),idle=r.optLong("idle");
-                if(from>0&&to>from)s.cycles.add(new RechargeCycleMath.Cycle(from,to,idle,r.optInt("kind"),r.optInt("watts",RechargeCycleMath.DEFAULT_WATTS)));
+                if(from>0&&to>from)s.cycles.add(new RechargeCycleMath.Cycle(from,to,idle,r.optInt("kind"),r.optInt("watts",RechargeCycleMath.DEFAULT_WATTS),r.optLong("missing")));
             }
         }catch(JSONException ignored){}
-        s.configure(threshold(c));return s;
+        s.configure(threshold(c));s.configureGap(tolerance(c));return s;
     }
     private static String summary(RechargeCycleMath.State s){
-        return s.charging+":"+s.lowSince+":"+s.full+":"+s.continuous+":"+s.afterOutage+":"+s.cycles.size()+":"+s.outageAt+":"+s.outagePercent;
+        return s.charging+":"+s.lowSince+":"+s.full+":"+s.continuous+":"+s.afterOutage+":"+s.cycles.size()+":"+s.outageAt+":"+s.outagePercent+":"+s.lossAt+":"+s.dataAt+":"+s.missing;
     }
     private static void save(Context c,String id,RechargeCycleMath.State s,String previous){
         if(id.isEmpty())return;
         try{
             JSONArray rows=new JSONArray();
-            for(RechargeCycleMath.Cycle r:s.cycles)rows.put(new JSONObject().put("from",r.from).put("to",r.to).put("idle",r.idle).put("kind",r.kind).put("watts",r.watts));
+            for(RechargeCycleMath.Cycle r:s.cycles)rows.put(new JSONObject().put("from",r.from).put("to",r.to).put("idle",r.idle).put("kind",r.kind).put("watts",r.watts).put("missing",r.missing));
             JSONObject o=new JSONObject().put("threshold",s.threshold).put("kind",s.kind).put("outagePercent",s.outagePercent)
                 .put("full",s.full).put("last",s.lastSample).put("gap",s.lastGap).put("charging",s.charging).put("low",s.lowSince)
                 .put("idle",s.idle).put("outageAt",s.outageAt).put("outageFull",s.outageFull).put("continuous",s.continuous)
-                .put("afterOutage",s.afterOutage).put("outageUncertain",s.outageUncertain).put("unverified",s.unverified).put("cycles",rows);
+                .put("afterOutage",s.afterOutage).put("outageUncertain",s.outageUncertain).put("unverified",s.unverified).put("lossAt",s.lossAt).put("dataAt",s.dataAt).put("missing",s.missing).put("cycles",rows);
             SharedPreferences.Editor ed=Store.prefs(c).edit().putString(key(id),o.toString());
             if(!summary(s).equals(previous))ed.putLong(SUMMARY,Store.prefs(c).getLong(SUMMARY,0)+1);
             ed.apply();
@@ -57,6 +62,69 @@ final class StationRecharge {
         if(threshold(c)==watts)return;
         String id=Sockets.primary(c);RechargeCycleMath.State s=read(c,id);String previous=summary(s);
         s.configure(watts);Store.prefs(c).edit().putInt(WATTS,watts).apply();save(c,id,s,previous);
+    }
+    static synchronized void setGapMinutes(Context c,int minutes){
+        if(minutes<0||minutes>60)throw new IllegalArgumentException();
+        if(gapMinutes(c)==minutes)return;
+        String id=Sockets.primary(c);RechargeCycleMath.State s=read(c,id);String previous=summary(s);
+        s.configureGap(minutes*60_000L);Store.prefs(c).edit().putInt(LOSS_MINUTES,minutes).apply();save(c,id,s,previous);
+    }
+    static synchronized void coverage(Context c,boolean live){
+        String id=Sockets.primary(c);if(id.isEmpty()||!tracking(c))return;
+        RechargeCycleMath.State s=read(c,id);
+        if((live&&s.lossAt==0)||(!live&&s.lossAt!=0))return;
+        List<TimelinePanel.Mark> marks=TimelinePanel.marks(c);
+        long at=marks.isEmpty()?System.currentTimeMillis():marks.get(marks.size()-1).t;
+        String before=summary(s);
+        if(live)s.restored(at);else s.lost(at);
+        save(c,id,s,before);
+    }
+    static synchronized void powerBreak(Context c,String id,long at){
+        if(id.isEmpty()||!id.equals(Sockets.primary(c))||!tracking(c))return;
+        RechargeCycleMath.State s=read(c,id);String before=summary(s);s.breakData(at);
+        if(!summary(s).equals(before))save(c,id,s,before);
+    }
+    static boolean importing(){return importing.get();}
+    static long historyAt(Context c){return Store.prefs(c).getLong(Sockets.key(Sockets.primary(c),HISTORY_AT),0);}
+    static int historyRows(Context c){return Store.prefs(c).getInt(Sockets.key(Sockets.primary(c),HISTORY_ROWS),0);}
+    private static String config(Context c){return threshold(c)+":"+gapMinutes(c);}
+    static void requestHistory(Context context,boolean force){
+        Context c=context.getApplicationContext();String id=Sockets.primary(c);
+        if(id.isEmpty()||!enabled(c)||!Autonomy.enabled(c))return;
+        if(!force&&config(c).equals(Store.prefs(c).getString(Sockets.key(id,HISTORY_CONFIG),"")))return;
+        if(!importing.compareAndSet(false,true))return;
+        Thread worker=new Thread(()->{
+            synchronized(StationRecharge.class){
+                try{if(id.equals(Sockets.primary(c))&&enabled(c)&&Autonomy.enabled(c))rebuild(c,id);}
+                catch(RuntimeException ex){android.util.Log.w("SvitlyachOK","Cannot rebuild recharge history",ex);}
+                finally{importing.set(false);}
+            }
+        },"station-recharge-history");
+        worker.start();
+    }
+    private static void rebuild(Context c,String id){
+        long now=System.currentTimeMillis(),from=now-RechargeHistoryMath.WINDOW;
+        RechargeCycleMath.State old=read(c,id);
+        List<RechargeHistoryMath.Signal> signals=new ArrayList<>();
+        for(Store.Event e:Store.events(c))if(e.time<=now)
+            signals.add(new RechargeHistoryMath.Signal(e.time,e.online?RechargeHistoryMath.ON:RechargeHistoryMath.OFF));
+        for(TimelinePanel.Mark m:TimelinePanel.marks(c))if(m.t<=now)
+            signals.add(new RechargeHistoryMath.Signal(m.t,m.live?RechargeHistoryMath.RESTORED:RechargeHistoryMath.LOST));
+        int rows=0;
+        for(PowerMath.Sample r:PowerSamples.read(c,id,from,now,now)){
+            if(r.t<from||r.t>now)continue;
+            if(Double.isFinite(r.watts)&&r.watts>=0&&r.gap>0){
+                signals.add(new RechargeHistoryMath.Signal(r.t,RechargeHistoryMath.POWER,r.watts,r.gap));rows++;
+            }else signals.add(new RechargeHistoryMath.Signal(r.t,RechargeHistoryMath.BREAK));
+        }
+        if(rows>0){
+            RechargeCycleMath.State replay=RechargeHistoryMath.replay(from,now,threshold(c),tolerance(c),signals,old.cycles);
+            save(c,id,replay,summary(old));
+        }
+        // Persist the configuration so later launches do not re-import the same period.
+        Store.prefs(c).edit().putString(Sockets.key(id,HISTORY_CONFIG),config(c))
+                .putLong(Sockets.key(id,HISTORY_AT),now).putInt(Sockets.key(id,HISTORY_ROWS),rows)
+                .putLong(SUMMARY,Store.prefs(c).getLong(SUMMARY,0)+1).apply();
     }
     static synchronized void interrupt(Context c){interrupt(c,Sockets.primary(c));}
     static synchronized void interrupt(Context c,String id){

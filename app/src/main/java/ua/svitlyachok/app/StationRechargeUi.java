@@ -7,9 +7,10 @@ import java.util.*;
 final class StationRechargeUi {
     static void settings(MainActivity a,LinearLayout card){
         Switch toggle=AutonomyLoadUi.toggle(a,"Автоматичний облік заряджань",StationRecharge.enabled(a));
-        a.add(card,toggle,9);toggle.setOnCheckedChangeListener((v,on)->{StationRecharge.setEnabled(a,on);AutonomyForecast.sync(a);a.render();});
+        a.add(card,toggle,9);toggle.setOnCheckedChangeListener((v,on)->{StationRecharge.setEnabled(a,on);if(on)StationRecharge.requestHistory(a,false);AutonomyForecast.sync(a);a.render();});
         if(!StationRecharge.enabled(a))return;
         a.add(card,Autonomy.smallButton(a,"Поріг заряджання: "+StationRecharge.threshold(a)+" Вт",()->thresholdDialog(a)),5);
+        a.add(card,Autonomy.smallButton(a,"Допустима втрата зв’язку: "+StationRecharge.gapMinutes(a)+" хв",()->gapDialog(a)),5);
         String id=Sockets.primary(a);
         a.add(card,a.text(id.isEmpty()?"Потрібна основна Wi-Fi розетка":"Дані: "+Sockets.name(a,id)+" (основна розетка)",12,a.MUTED,false),5);
         if(!Power.enabled(a))a.add(card,a.text("Увімкніть моніторинг споживання.",12,a.YELLOW,true),5);
@@ -20,10 +21,22 @@ final class StationRechargeUi {
         EditText field=Autonomy.numberField(a,6,26,"Поріг заряджання у ватах");
         field.setText(String.valueOf(StationRecharge.threshold(a)));modal.add(field,8);
         modal.add(Autonomy.smallButton(a,"Стандартне значення: 500 Вт",()->field.setText("500")),5);
-        modal.add(a.text("Понад поріг — заряджання. Після зміни порога відлік і середні значення формуються заново; історія зберігається.",12,a.MUTED,false),8);
+        modal.add(a.text("Понад поріг — заряджання. Після зміни порога останні 3 доби перераховуються за новим значенням.",12,a.MUTED,false),8);
         modal.actions("Зберегти",()->{
-            try{int watts=Integer.parseInt(field.getText().toString().trim());StationRecharge.setThreshold(a,watts);modal.dialog.dismiss();a.render();}
+            try{int watts=Integer.parseInt(field.getText().toString().trim());StationRecharge.setThreshold(a,watts);StationRecharge.requestHistory(a,false);modal.dialog.dismiss();a.render();}
             catch(IllegalArgumentException ex){modal.error("Введіть потужність від 1 до 100 000 Вт.");}
+        });modal.show();
+    }
+    private static void gapDialog(MainActivity a){
+        Autonomy.Modal modal=new Autonomy.Modal(a,"Допустима втрата зв’язку");
+        modal.add(a.text("Максимальна тривалість, хвилин",14,a.MUTED,false),10);
+        EditText field=Autonomy.numberField(a,2,26,"Допустима втрата зв’язку у хвилинах");
+        field.setText(String.valueOf(StationRecharge.gapMinutes(a)));modal.add(field,8);
+        modal.add(Autonomy.smallButton(a,"Стандартне значення: 5 хв",()->field.setText("5")),5);
+        modal.add(a.text("0 — не допускати підтверджених розривів. Короткі прогалини позначаються як приблизні. Затримка звичайних сповіщень не змінюється.",12,a.MUTED,false),8);
+        modal.actions("Зберегти",()->{
+            try{StationRecharge.setGapMinutes(a,Integer.parseInt(field.getText().toString().trim()));StationRecharge.requestHistory(a,false);modal.dialog.dismiss();a.render();}
+            catch(IllegalArgumentException ex){modal.error("Введіть число від 0 до 60 хвилин.");}
         });modal.show();
     }
     static void show(MainActivity a){
@@ -62,8 +75,14 @@ final class StationRechargeUi {
             double day=5*24*RechargeCycleMath.HOUR/avg;
             a.add(card,a.text(String.format(new Locale("uk","UA"),"≈ %.1f %%/добу · циклів: %d",day,s.count()),14,a.WHITE,false),3);
         }
-        a.add(card,a.text("100% і 95% — умовні рівні. Час між вимірюваннями приблизний; цикли з утратою даних чи світла не використовуються для розрахунку.",12,a.MUTED,false),7);
+        a.add(card,a.text("100% і 95% — умовні рівні. Відключення світла й довгі прогалини виключаються. Допустимі розриви зв’язку позначаються як приблизні.",12,a.MUTED,false),7);
         a.add(card,a.text("Історія заряджань",17,a.WHITE,true),12);
+        long scan=StationRecharge.historyAt(a);
+        if(scan>0)a.add(card,a.text("Переглянуто 3 доби · "+StationRecharge.historyRows(a)+" замірів · "+a.date(scan),12,a.MUTED,false),4);
+        a.add(card,Autonomy.smallButton(a,"Перерахувати останні 3 доби",()->{
+            StationRecharge.requestHistory(a,true);
+            Toast.makeText(a,StationRecharge.importing()?"Переглядаємо збережені заміри":"Оберіть основну розетку",Toast.LENGTH_SHORT).show();
+        }),6);
         if(s.cycles.isEmpty()){a.add(card,a.text("Немає завершених заряджань",13,a.MUTED,false),5);return;}
         for(int i=s.cycles.size()-1;i>=0;i--){
             RechargeCycleMath.Cycle r=s.cycles.get(i);LinearLayout row=a.vertical();row.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));a.raised(row,false,false);
@@ -71,7 +90,8 @@ final class StationRechargeUi {
             String label=r.kind==RechargeCycleMath.TOP_UP?"Підзаряджання":r.kind==RechargeCycleMath.AFTER_OUTAGE?"Заряджання після відключення":"Заряджання · початковий заряд невідомий";
             a.add(row,a.text(label,13,a.MUTED,false),3);
             a.add(row,a.text("Тривалість: "+(r.to-r.from<60000?"менше 1 хв":MainActivity.duration(r.to-r.from))+" · поріг "+r.watts+" Вт",12,a.MUTED,false),3);
-            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(r.watts!=s.threshold?" (старий поріг)":""),13,a.YELLOW,true),3);
+            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(r.watts!=s.threshold?" (старий поріг)":r.missing>s.gapLimit?" (поза допустимим розривом)":r.missing>0?" (приблизно)":""),13,a.YELLOW,true),3);
+            if(r.missing>0)a.add(row,a.text("Найдовша врахована прогалина: "+Math.max(1,(r.missing+59999)/60000)+" хв",12,a.MUTED,false),3);
             a.add(card,row,6);
         }
     }

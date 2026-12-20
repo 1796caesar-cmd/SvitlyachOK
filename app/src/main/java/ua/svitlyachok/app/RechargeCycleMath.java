@@ -6,32 +6,59 @@ import java.util.*;
 final class RechargeCycleMath {
     static final int DEFAULT_WATTS=500, MIN_WATTS=1, MAX_WATTS=100000, MAX_HISTORY=180;
     static final int UNKNOWN=0, TOP_UP=1, AFTER_OUTAGE=2;
-    static final long END_STABLE=120_000L, HOUR=3_600_000L;
+    static final long END_STABLE=120_000L, HOUR=3_600_000L, DEFAULT_LOSS=5*60_000L;
     static final class Cycle {
-        final long from,to,idle;final int kind,watts;
-        Cycle(long from,long to,long idle,int kind,int watts){this.from=from;this.to=to;this.idle=idle;this.kind=kind;this.watts=watts;}
+        final long from,to,idle,missing;final int kind,watts;
+        Cycle(long from,long to,long idle,int kind,int watts){this(from,to,idle,kind,watts,0);}
+        Cycle(long from,long to,long idle,int kind,int watts,long missing){this.from=from;this.to=to;this.idle=idle;this.kind=kind;this.watts=watts;this.missing=missing;}
     }
     static final class State {
         int threshold=DEFAULT_WATTS,kind=UNKNOWN,outagePercent=-1;
-        long full,lastSample,lastGap,charging,lowSince,idle,outageAt,outageFull;
+        long full,lastSample,lastGap,charging,lowSince,idle,outageAt,outageFull,lossAt,dataAt,missing;
+        long gapLimit=DEFAULT_LOSS;
         boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false;
         final ArrayList<Cycle> cycles=new ArrayList<>();
         void interrupt(){
             unverified|=charging>0||full>0||afterOutage;
-            continuous=false;lastSample=lastGap=charging=lowSince=idle=0;kind=UNKNOWN;
+            continuous=false;lastSample=lastGap=charging=lowSince=idle=lossAt=dataAt=missing=0;kind=UNKNOWN;
         }
         void configure(int watts){
             if(threshold!=watts){interrupt();threshold=watts;}
         }
         int count(){
-            int n=0;for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0)n++;return n;
+            int n=0;for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit)n++;return n;
         }
         double average(){
             double total=0;int n=0;
-            for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0){total+=c.idle;n++;}
+            for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit){total+=c.idle;n++;}
             return n==0?Double.NaN:total/n;
         }
-        boolean fresh(long at){return lastSample>0&&lastGap>0&&at>=lastSample&&at-lastSample<=lastGap;}
+        boolean fresh(long at){return lastSample>0&&lastGap>0&&at>=lastSample&&at-lastSample<=lastGap+gapLimit
+                &&(lossAt==0||lossAt>=at)&&(dataAt==0||dataAt>=at);}
+        void configureGap(long value){
+            gapLimit=Math.max(0,value);
+            if(missing>gapLimit)interrupt();
+        }
+        /** A tolerated connection/data gap is still explicitly approximate. */
+        private void bridge(long ms){
+            if(ms<=0)return;
+            if(ms>gapLimit){interrupt();return;}
+            missing=Math.max(missing,ms);
+            if(charging>0)lowSince=0; // Never confirm a stable end during missing telemetry.
+        }
+        void lost(long at){if(at>0&&lossAt==0)lossAt=at;}
+        void restored(long at){
+            if(lossAt>0&&at>=lossAt){long ms=at-lossAt;lossAt=0;bridge(ms);}
+        }
+        void breakData(long at){if(at>0&&dataAt==0)dataAt=at;}
+        private void restoredData(long at){
+            if(dataAt>0&&at>=dataAt){long ms=at-dataAt;dataAt=0;bridge(ms);}
+        }
+        void add(Cycle c){
+            cycles.add(c);
+            cycles.sort(Comparator.comparingLong(r->r.to));
+            while(cycles.size()>MAX_HISTORY)cycles.remove(0);
+        }
         int estimate(long at){
             double avg=average();
             if(!continuous||charging!=0||full<=0||at<full||!fresh(at)||!Double.isFinite(avg)||avg<=0)return -1;
@@ -46,7 +73,10 @@ final class RechargeCycleMath {
         /** Only fresh chronological readings from the primary socket with the grid online enter here. */
         void sample(long at,double watts,long gap){
             if(at<=0||at<=lastSample||gap<=0||!Double.isFinite(watts)||watts<0)return;
-            if(lastSample>0&&at-lastSample>lastGap)interrupt();
+            // The actual recovery mark, not a possibly cached power timestamp, closes a known network loss.
+            if(lossAt>0||(dataAt>0&&at<dataAt))return;
+            restoredData(at);
+            if(lastSample>0&&at-lastSample>lastGap)bridge(at-lastSample-lastGap);
             lastSample=at;lastGap=gap;
             if(watts>threshold){
                 lowSince=0;
@@ -63,9 +93,8 @@ final class RechargeCycleMath {
             // Save the first lower observation as the approximate end, only after sustained readings.
             long end=lowSince;
             if(end>charging){
-                cycles.add(new Cycle(charging,end,idle,kind,threshold));
-                while(cycles.size()>MAX_HISTORY)cycles.remove(0);
-                full=end;continuous=true;afterOutage=false;unverified=false;
+                add(new Cycle(charging,end,idle,kind,threshold,missing));
+                full=end;continuous=true;afterOutage=false;unverified=false;missing=0;
             }
             charging=lowSince=idle=0;kind=UNKNOWN;
         }
