@@ -12,25 +12,41 @@ final class RechargeCycleMath {
         Cycle(long from,long to,long idle,int kind,int watts){this(from,to,idle,kind,watts,0);}
         Cycle(long from,long to,long idle,int kind,int watts,long missing){this.from=from;this.to=to;this.idle=idle;this.kind=kind;this.watts=watts;this.missing=missing;}
     }
+    /** A physical charging interval, independent of the threshold used to find it. */
+    static final class Exclusion {
+        final long from,to;
+        Exclusion(long from,long to){this.from=from;this.to=to;}
+        boolean matches(long f,long t){return from<t&&f<to;}
+    }
     static final class State {
         int threshold=DEFAULT_WATTS,kind=UNKNOWN,outagePercent=-1;
         long full,lastSample,lastGap,charging,lowSince,idle,outageAt,outageFull,lossAt,dataAt,missing;
         long gapLimit=DEFAULT_LOSS;
-        boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false;
+        boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false,outageBasis=false;
         final ArrayList<Cycle> cycles=new ArrayList<>();
+        final ArrayList<Exclusion> exclusions=new ArrayList<>();
         void interrupt(){
             unverified|=charging>0||full>0||afterOutage;
             continuous=false;lastSample=lastGap=charging=lowSince=idle=lossAt=dataAt=missing=0;kind=UNKNOWN;
         }
         void configure(int watts){
-            if(threshold!=watts){interrupt();threshold=watts;}
+            if(threshold!=watts){interrupt();threshold=watts;cycles.clear();full=outageFull=0;outageBasis=false;outagePercent=-1;outageUncertain=outageAt>0;}
         }
-        int count(){
-            int n=0;for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit)n++;return n;
+        boolean excluded(Cycle c){for(Exclusion x:exclusions)if(x.matches(c.from,c.to))return true;return false;}
+        boolean setExcluded(long from,long to,boolean value){
+            if(from<=0||to<=from)return false;
+            boolean existed=false;for(Exclusion x:exclusions)if(x.matches(from,to)){existed=true;break;}
+            if(value){if(existed)return false;exclusions.add(new Exclusion(from,to));}
+            else if(!exclusions.removeIf(x->x.matches(from,to)))return false;
+            refreshFrozenEstimate();return true;
         }
-        double average(){
+        private boolean candidate(Cycle c){return c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit;}
+        int excludedCount(){int n=0;for(Cycle c:cycles)if(candidate(c)&&excluded(c))n++;return n;}
+        int count(){int n=0;for(Cycle c:cycles)if(candidate(c)&&!excluded(c))n++;return n;}
+        double average(){return averageBefore(Long.MAX_VALUE);}
+        private double averageBefore(long at){
             double total=0;int n=0;
-            for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit){total+=c.idle;n++;}
+            for(Cycle c:cycles)if(c.to<=at&&candidate(c)&&!excluded(c)){total+=c.idle;n++;}
             return n==0?Double.NaN:total/n;
         }
         boolean fresh(long at){return lastSample>0&&lastGap>0&&at>=lastSample&&at-lastSample<=lastGap+gapLimit
@@ -38,6 +54,7 @@ final class RechargeCycleMath {
         void configureGap(long value){
             gapLimit=Math.max(0,value);
             if(missing>gapLimit)interrupt();
+            refreshFrozenEstimate();
         }
         /** A tolerated connection/data gap is still explicitly approximate. */
         private void bridge(long ms){
@@ -55,19 +72,28 @@ final class RechargeCycleMath {
             if(dataAt>0&&at>=dataAt){long ms=at-dataAt;dataAt=0;bridge(ms);}
         }
         void add(Cycle c){
+            if(c.watts!=threshold)return;
+            cycles.removeIf(r->r.watts==c.watts&&r.from==c.from&&r.to==c.to);
             cycles.add(c);
             cycles.sort(Comparator.comparingLong(r->r.to));
             while(cycles.size()>MAX_HISTORY)cycles.remove(0);
         }
-        int estimate(long at){
-            double avg=average();
-            if(!continuous||charging!=0||full<=0||at<full||!fresh(at)||!Double.isFinite(avg)||avg<=0)return -1;
+        private boolean eligibleAt(long at){return continuous&&charging==0&&full>0&&at>=full&&fresh(at);}
+        private static int percent(long at,long full,double avg){
+            if(full<=0||at<full||!Double.isFinite(avg)||avg<=0)return -1;
             return (int)Math.round(Math.max(95,Math.min(100,100-5*(at-full)/avg)));
+        }
+        int estimate(long at){return eligibleAt(at)?percent(at,full,averageBefore(at)):-1;}
+        void refreshFrozenEstimate(){
+            if(!outageBasis||outageAt<=0)return;
+            boolean previouslyKnown=outagePercent>=0;
+            outagePercent=percent(outageAt,outageFull,averageBefore(outageAt));
+            outageUncertain=outagePercent<0&&(outageUncertain||previouslyKnown||excludedCount()>0);
         }
         /** Freeze the estimate at the actual recorded OFF boundary, before invalidating continuity. */
         void outage(long at){
             if(at<=0||at<=outageAt)return;
-            outagePercent=estimate(at);outageUncertain=outagePercent<0&&(charging!=0||afterOutage||unverified||count()>0);outageAt=at;outageFull=full>0&&full<=at?full:0;
+            outageBasis=eligibleAt(at);outagePercent=estimate(at);outageUncertain=outagePercent<0&&(charging!=0||afterOutage||unverified||count()>0||excludedCount()>0);outageAt=at;outageFull=full>0&&full<=at?full:0;
             interrupt();afterOutage=true;
         }
         /** Only fresh chronological readings from the primary socket with the grid online enter here. */

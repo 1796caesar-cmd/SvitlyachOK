@@ -9,7 +9,7 @@ import org.json.*;
 /** Observes existing power readings and grid events; never requests telemetry or controls the station. */
 final class StationRecharge {
     static final String ENABLED="station_recharge_enabled_v1", WATTS="station_recharge_watts_v1", SUMMARY="station_recharge_summary_v1";
-    private static final String STATE="station_recharge_state_v1", HISTORY_CONFIG="station_recharge_history_v2", HISTORY_AT="station_recharge_history_at_v2", HISTORY_ROWS="station_recharge_history_rows_v2";
+    private static final String STATE="station_recharge_state_v1", HISTORY_CONFIG="station_recharge_history_v3", HISTORY_AT="station_recharge_history_at_v2", HISTORY_ROWS="station_recharge_history_rows_v2";
     static final String LOSS_MINUTES="station_recharge_loss_minutes_v2";
     private static final AtomicBoolean importing=new AtomicBoolean();
     static boolean enabled(Context c){return Store.prefs(c).getBoolean(ENABLED,true);}
@@ -26,28 +26,35 @@ final class StationRecharge {
             s.threshold=o.optInt("threshold",threshold(c));s.kind=o.optInt("kind");s.outagePercent=o.optInt("outagePercent",-1);
             s.full=o.optLong("full");s.lastSample=o.optLong("last");s.lastGap=o.optLong("gap");s.charging=o.optLong("charging");
             s.lowSince=o.optLong("low");s.idle=o.optLong("idle");s.outageAt=o.optLong("outageAt");s.outageFull=o.optLong("outageFull");
-            s.continuous=o.optBoolean("continuous");s.afterOutage=o.optBoolean("afterOutage");s.outageUncertain=o.optBoolean("outageUncertain");s.unverified=o.optBoolean("unverified");s.lossAt=o.optLong("lossAt");s.dataAt=o.optLong("dataAt");s.missing=o.optLong("missing");
+            s.continuous=o.optBoolean("continuous");s.afterOutage=o.optBoolean("afterOutage");s.outageUncertain=o.optBoolean("outageUncertain");s.outageBasis=o.has("outageBasis")?o.optBoolean("outageBasis"):s.outagePercent>=0;s.unverified=o.optBoolean("unverified");s.lossAt=o.optLong("lossAt");s.dataAt=o.optLong("dataAt");s.missing=o.optLong("missing");
             JSONArray rows=o.optJSONArray("cycles");
             if(rows!=null)for(int i=Math.max(0,rows.length()-RechargeCycleMath.MAX_HISTORY);i<rows.length();i++){
                 JSONObject r=rows.optJSONObject(i);if(r==null)continue;
                 long from=r.optLong("from"),to=r.optLong("to"),idle=r.optLong("idle");
-                if(from>0&&to>from)s.cycles.add(new RechargeCycleMath.Cycle(from,to,idle,r.optInt("kind"),r.optInt("watts",RechargeCycleMath.DEFAULT_WATTS),r.optLong("missing")));
+                if(from>0&&to>from&&r.optInt("watts",RechargeCycleMath.DEFAULT_WATTS)==threshold(c))s.add(new RechargeCycleMath.Cycle(from,to,idle,r.optInt("kind"),r.optInt("watts",RechargeCycleMath.DEFAULT_WATTS),r.optLong("missing")));
+            }
+            JSONArray excluded=o.optJSONArray("excluded");
+            if(excluded!=null)for(int i=0;i<excluded.length();i++){
+                JSONObject x=excluded.optJSONObject(i);if(x==null)continue;
+                long from=x.optLong("from"),to=x.optLong("to");
+                if(from>0&&to>from)s.exclusions.add(new RechargeCycleMath.Exclusion(from,to));
             }
         }catch(JSONException ignored){}
         s.configure(threshold(c));s.configureGap(tolerance(c));return s;
     }
     private static String summary(RechargeCycleMath.State s){
-        return s.charging+":"+s.lowSince+":"+s.full+":"+s.continuous+":"+s.afterOutage+":"+s.cycles.size()+":"+s.outageAt+":"+s.outagePercent+":"+s.lossAt+":"+s.dataAt+":"+s.missing;
+        return s.charging+":"+s.lowSince+":"+s.full+":"+s.continuous+":"+s.afterOutage+":"+s.cycles.size()+":"+s.outageAt+":"+s.outagePercent+":"+s.lossAt+":"+s.dataAt+":"+s.missing+":"+s.exclusions.size();
     }
     private static void save(Context c,String id,RechargeCycleMath.State s,String previous){
         if(id.isEmpty())return;
         try{
             JSONArray rows=new JSONArray();
             for(RechargeCycleMath.Cycle r:s.cycles)rows.put(new JSONObject().put("from",r.from).put("to",r.to).put("idle",r.idle).put("kind",r.kind).put("watts",r.watts).put("missing",r.missing));
+            JSONArray excluded=new JSONArray();for(RechargeCycleMath.Exclusion x:s.exclusions)excluded.put(new JSONObject().put("from",x.from).put("to",x.to));
             JSONObject o=new JSONObject().put("threshold",s.threshold).put("kind",s.kind).put("outagePercent",s.outagePercent)
                 .put("full",s.full).put("last",s.lastSample).put("gap",s.lastGap).put("charging",s.charging).put("low",s.lowSince)
                 .put("idle",s.idle).put("outageAt",s.outageAt).put("outageFull",s.outageFull).put("continuous",s.continuous)
-                .put("afterOutage",s.afterOutage).put("outageUncertain",s.outageUncertain).put("unverified",s.unverified).put("lossAt",s.lossAt).put("dataAt",s.dataAt).put("missing",s.missing).put("cycles",rows);
+                .put("afterOutage",s.afterOutage).put("outageUncertain",s.outageUncertain).put("outageBasis",s.outageBasis).put("unverified",s.unverified).put("lossAt",s.lossAt).put("dataAt",s.dataAt).put("missing",s.missing).put("cycles",rows).put("excluded",excluded);
             SharedPreferences.Editor ed=Store.prefs(c).edit().putString(key(id),o.toString());
             if(!summary(s).equals(previous))ed.putLong(SUMMARY,Store.prefs(c).getLong(SUMMARY,0)+1);
             ed.apply();
@@ -118,9 +125,9 @@ final class StationRecharge {
             }else signals.add(new RechargeHistoryMath.Signal(r.t,RechargeHistoryMath.BREAK));
         }
         if(rows>0){
-            RechargeCycleMath.State replay=RechargeHistoryMath.replay(from,now,threshold(c),tolerance(c),signals,old.cycles);
+            RechargeCycleMath.State replay=RechargeHistoryMath.replay(from,now,threshold(c),tolerance(c),signals,old.cycles,old.exclusions);
             save(c,id,replay,summary(old));
-        }
+        }else save(c,id,old,summary(old));
         // Persist the configuration so later launches do not re-import the same period.
         Store.prefs(c).edit().putString(Sockets.key(id,HISTORY_CONFIG),config(c))
                 .putLong(Sockets.key(id,HISTORY_AT),now).putInt(Sockets.key(id,HISTORY_ROWS),rows)
@@ -152,12 +159,22 @@ final class StationRecharge {
         }
         s.sample(at,watts,gap);save(c,id,s,before);
     }
+    static synchronized boolean setExcluded(Context c,String id,long from,long to,boolean value){
+        if(id.isEmpty()||!id.equals(Sockets.primary(c))||from<=0||to<=from)return false;
+        RechargeCycleMath.State s=read(c,id);boolean found=false;
+        for(RechargeCycleMath.Cycle r:s.cycles)if(r.from<to&&from<r.to){found=true;break;}
+        if(!found)return false;
+        String before=summary(s);
+        if(s.setExcluded(from,to,value))save(c,id,s,before);
+        return true;
+    }
+    static synchronized boolean hasOutage(Context c,long at){return enabled(c)&&view(c).outageAt==at;}
     static synchronized RechargeCycleMath.State view(Context c){return read(c,Sockets.primary(c));}
     static synchronized int initial(Context c,long at){return enabled(c)?view(c).initial(at):-1;}
     static synchronized boolean initialUnknown(Context c,long at){RechargeCycleMath.State s=view(c);return enabled(c)&&s.outageAt==at&&s.outageUncertain;}
     static synchronized boolean standbyUnknown(Context c,long at){
         if(!tracking(c)||!MonitorService.visibleConnected)return false;
-        RechargeCycleMath.State s=view(c);return s.estimate(at)<0&&(s.charging!=0||s.afterOutage||s.unverified||s.count()>0);
+        RechargeCycleMath.State s=view(c);return s.estimate(at)<0&&(s.charging!=0||s.afterOutage||s.unverified||s.count()>0||s.excludedCount()>0);
     }
     static synchronized int standby(Context c,long at){
         return tracking(c)&&MonitorService.visibleConnected?view(c).estimate(at):-1;

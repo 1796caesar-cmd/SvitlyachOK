@@ -11,9 +11,12 @@ final class RechargeHistoryMath {
         Signal(long at,int type,double watts,long gap){this.at=at;this.type=type;this.watts=watts;this.gap=gap;}
     }
     static RechargeCycleMath.State replay(long from,long now,int threshold,long tolerance,List<Signal> input,List<RechargeCycleMath.Cycle> prior){
-        RechargeCycleMath.State s=new RechargeCycleMath.State();s.threshold=threshold;s.configureGap(tolerance);
-        // Retain completed history outside this window, and records made at a different threshold.
-        for(RechargeCycleMath.Cycle c:prior)if(c.from<from||c.watts!=threshold)s.add(c);
+        return replay(from,now,threshold,tolerance,input,prior,Collections.emptyList());
+    }
+    static RechargeCycleMath.State replay(long from,long now,int threshold,long tolerance,List<Signal> input,List<RechargeCycleMath.Cycle> prior,List<RechargeCycleMath.Exclusion> exclusions){
+        RechargeCycleMath.State s=new RechargeCycleMath.State();s.threshold=threshold;s.configureGap(tolerance);s.exclusions.addAll(exclusions);
+        // Only the active threshold is represented in history; retain its older completed intervals.
+        for(RechargeCycleMath.Cycle c:prior)if(c.from<from&&c.watts==threshold)s.add(c);
         for(RechargeCycleMath.Cycle c:s.cycles)if(c.watts==threshold&&c.to<from&&c.to>s.full){s.full=c.to;s.unverified=true;}
         List<Signal> signals=new ArrayList<>(input);
         signals.sort(Comparator.comparingLong((Signal r)->r.at).thenComparingInt(r->r.type));
@@ -48,6 +51,7 @@ final class RechargeHistoryMath {
                 s.cycles.set(i,old);break;
             }
         }
+        if(s.outageBasis)s.refreshFrozenEstimate();
         return s;
     }
 }

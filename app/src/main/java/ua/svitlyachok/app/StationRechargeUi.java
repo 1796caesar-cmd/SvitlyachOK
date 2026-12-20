@@ -70,11 +70,12 @@ final class StationRechargeUi {
         if(s.full>0)a.add(card,a.text("Останнє завершення: "+a.date(s.full),13,a.MUTED,false),5);
         double avg=s.average();
         a.add(card,a.text("Середній час 100% → 95%",14,a.WHITE,true),10);
-        a.add(card,a.text(Double.isFinite(avg)?MainActivity.duration(Math.round(avg)):"Поки немає повного циклу",Double.isFinite(avg)?24:15,Double.isFinite(avg)?a.YELLOW:a.MUTED,true),3);
+        a.add(card,a.text(Double.isFinite(avg)?MainActivity.duration(Math.round(avg)):s.excludedCount()>0?"Немає врахованих циклів":"Поки немає повного циклу",Double.isFinite(avg)?24:15,Double.isFinite(avg)?a.YELLOW:a.MUTED,true),3);
         if(Double.isFinite(avg)){
             double day=5*24*RechargeCycleMath.HOUR/avg;
             a.add(card,a.text(String.format(new Locale("uk","UA"),"≈ %.1f %%/добу · циклів: %d",day,s.count()),14,a.WHITE,false),3);
         }
+        if(s.excludedCount()>0)a.add(card,a.text("Виключено вручну: "+s.excludedCount(),13,a.MUTED,false),4);
         a.add(card,a.text("100% і 95% — умовні рівні. Відключення світла й довгі прогалини виключаються. Допустимі розриви зв’язку позначаються як приблизні.",12,a.MUTED,false),7);
         a.add(card,a.text("Історія заряджань",17,a.WHITE,true),12);
         long scan=StationRecharge.historyAt(a);
@@ -85,13 +86,18 @@ final class StationRechargeUi {
         }),6);
         if(s.cycles.isEmpty()){a.add(card,a.text("Немає завершених заряджань",13,a.MUTED,false),5);return;}
         for(int i=s.cycles.size()-1;i>=0;i--){
-            RechargeCycleMath.Cycle r=s.cycles.get(i);LinearLayout row=a.vertical();row.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));a.raised(row,false,false);
+            RechargeCycleMath.Cycle r=s.cycles.get(i);boolean excluded=s.excluded(r);LinearLayout row=a.vertical();row.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));a.raised(row,false,false);
             row.addView(a.text(a.date(r.from)+" – "+a.date(r.to),14,a.WHITE,true));
             String label=r.kind==RechargeCycleMath.TOP_UP?"Підзаряджання":r.kind==RechargeCycleMath.AFTER_OUTAGE?"Заряджання після відключення":"Заряджання · початковий заряд невідомий";
             a.add(row,a.text(label,13,a.MUTED,false),3);
             a.add(row,a.text("Тривалість: "+(r.to-r.from<60000?"менше 1 хв":MainActivity.duration(r.to-r.from))+" · поріг "+r.watts+" Вт",12,a.MUTED,false),3);
-            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(r.watts!=s.threshold?" (старий поріг)":r.missing>s.gapLimit?" (поза допустимим розривом)":r.missing>0?" (приблизно)":""),13,a.YELLOW,true),3);
+            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(excluded?" (виключено вручну)":r.missing>s.gapLimit?" (поза допустимим розривом)":r.missing>0?" (приблизно)":""),13,excluded?a.MUTED:a.YELLOW,true),3);
             if(r.missing>0)a.add(row,a.text("Найдовша врахована прогалина: "+Math.max(1,(r.missing+59999)/60000)+" хв",12,a.MUTED,false),3);
+            Switch omit=AutonomyLoadUi.toggle(a,"Не враховувати",excluded);
+            a.add(row,omit,4);omit.setOnCheckedChangeListener((v,on)->{
+                if(!StationRecharge.setExcluded(a,id,r.from,r.to,on))Toast.makeText(a,"Історія змінилася. Спробуйте ще раз.",Toast.LENGTH_SHORT).show();
+                AutonomyForecast.sync(a);a.render();
+            });
             a.add(card,row,6);
         }
     }

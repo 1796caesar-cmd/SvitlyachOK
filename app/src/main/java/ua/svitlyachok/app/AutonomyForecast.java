@@ -76,8 +76,11 @@ final class AutonomyForecast {
             int measured=StationRecharge.initial(c,e.time);
             if(measured>=0&&(state.initial!=measured||state.source!=RECHARGE)){
                 state.initial=measured;state.source=RECHARGE;changed=true;
-            }else if(measured<0&&state.source==ASSUMED&&StationRecharge.initialUnknown(c,e.time)){
-                state.source=UNKNOWN;changed=true;
+            }else if(measured<0&&StationRecharge.hasOutage(c,e.time)){
+                // If the operator excludes a cycle or changes the threshold,
+                // never keep using a frozen automatic estimate based on it.
+                int replacement=StationRecharge.initialUnknown(c,e.time)?UNKNOWN:ASSUMED;
+                if(state.source!=replacement||state.initial!=100){state.source=replacement;state.initial=100;changed=true;}
             }
         }
         int manual=manualStart(activeSamples(c,readings),onlineSince,e.time);
