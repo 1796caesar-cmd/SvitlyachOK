@@ -21,17 +21,17 @@ public class MainActivity extends Activity {
     private SoundSettings sounds; private AppUpdater updater; private TuyaSetup tuya; private OutageSchedule outages;
     final int BG=0xff06172d, BLUE=0xff0b416e, DARK=0xff092443, EDGE=0xff317db3, YELLOW=0xffffd324, WHITE=0xfff5f9ff, MUTED=0xffa9c9e8;
     final Map<String,TextView> socketValues=new LinkedHashMap<>(),socketTimes=new LinkedHashMap<>(),socketWatts=new LinkedHashMap<>();
-    TextView powerValue,autonomyForecastValue,autonomyForecastDetail; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false;
+    TextView powerValue,autonomyForecastValue,autonomyForecastDetail; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false,autonomyRechargeExpanded=false;
     LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections={false,false,false,false}; int page=0, period=0; int statOffset=0, historyCategory=0, statisticsCategory=0; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування","Автономність"}; final String[] icons={"⌂","▤","▥","⚙","🔋"};
-    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||ManualOutages.KEY.equals(k)||VoltageOutages.IGNORED.equals(k)||VoltageOutages.USER.equals(k))&&(page==0||page==1||page==2))||((Store.CONNECTION_HISTORY.equals(k)||Store.SCHEDULE_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k))&&page==4)||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
+    final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||ManualOutages.KEY.equals(k)||VoltageOutages.IGNORED.equals(k)||VoltageOutages.USER.equals(k))&&(page==0||page==1||page==2))||((Store.CONNECTION_HISTORY.equals(k)||Store.SCHEDULE_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k)||StationRecharge.SUMMARY.equals(k))&&page==4)||(diagnosticsPage&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
     final HistoryPeriod.Selection[] historyPeriods={new HistoryPeriod.Selection(),new HistoryPeriod.Selection(),new HistoryPeriod.Selection(),new HistoryPeriod.Selection()};
     long lastHistoryDay=-1,lastHistoryMinute=-1;
-    long lastStatMinute=-1;
+    long lastStatMinute=-1,lastRechargeMinute=-1;
     final TimelinePanel.Zoom timelineZoom=new TimelinePanel.Zoom();
     boolean timelineGesture=false,timelineRenderPending=false;
     void finishTimelineGesture(){timelineGesture=false;if(timelineRenderPending){timelineRenderPending=false;h.post(this::render);}}
-    final Runnable tick=new Runnable(){public void run(){if(swipeOrigin!=null){h.postDelayed(this,1000);return;}if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}if(!splash&&page==1&&minute!=lastHistoryMinute){lastHistoryMinute=minute;if(TimelinePanel.dayStart(System.currentTimeMillis())!=lastHistoryDay)render();}h.postDelayed(this,1000);}};
+    final Runnable tick=new Runnable(){public void run(){if(swipeOrigin!=null){h.postDelayed(this,1000);return;}if(voltageLabel!=null)updateVoltage();if(outages!=null&&page==0&&!splash)outages.tick();long minute=System.currentTimeMillis()/60000;if(!splash&&page==0&&autonomyForecastValue!=null&&minute!=lastForecastMinute){lastForecastMinute=minute;AutonomyForecast.updateHome(MainActivity.this);}if(!splash&&page==4&&autonomyRechargeExpanded&&minute!=lastRechargeMinute){lastRechargeMinute=minute;render();}if(!splash&&page==2&&minute!=lastStatMinute){lastStatMinute=minute;render();}if(!splash&&page==1&&minute!=lastHistoryMinute){lastHistoryMinute=minute;if(TimelinePanel.dayStart(System.currentTimeMillis())!=lastHistoryDay)render();}h.postDelayed(this,1000);}};
     @Override public void onCreate(Bundle b){super.onCreate(b);Store.beginConnectionHistory(this);Voltage.migrate(this);sounds=new SoundSettings(this);updater=new AppUpdater(this);tuya=new TuyaSetup(this);outages=new OutageSchedule(this);PushService.clearRetiredIntegration(this);Store.prefs(this).edit().remove("demo").remove("demo_events").remove("auto_update_check").remove("token").apply();getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);PushService.channels(this);Store.prefs(this).registerOnSharedPreferenceChangeListener(change);handleAutonomyIntent(getIntent());showSplash();h.postDelayed(()->{if(isFinishing()||isDestroyed())return;splash=false;render();if(Store.prefs(this).getBoolean("monitor_enabled",false)&&TuyaClient.hasSession(this)){try{MonitorService.start(this);}catch(RuntimeException ignored){}}},1150);}
     @Override protected void onStart(){super.onStart();h.removeCallbacks(tick);h.post(tick);if(!splash)render();ScheduleJob.sync(this);}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();AutonomyReminder.sync(this);AutonomyForecast.sync(this);if(!splash&&(page==4||page==3&&(backgroundPage||diagnosticsPage)))render();}
@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
         pageHost.removeAllViews();pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));buildNavigation();
     }
     private void buildPage(int oldY){
-        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;}
+        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;}
         renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();
         voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;
         root=vertical();root.setClipChildren(true);root.setClipToPadding(true);
@@ -134,13 +134,13 @@ public class MainActivity extends Activity {
     private final class SwipeOrigin {
         final LinearLayout view=root;
         final int originalPage=page,scrollY=contentScroll==null?0:contentScroll.getScrollY();
-        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded;
+        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded,recharge=autonomyRechargeExpanded;
         final boolean[] expanded=sections.clone();
         final String session=autonomySession;
         final double zoom=timelineZoom.scale,offset=timelineZoom.offset;
         void restore(){
             page=originalPage;renderedPage=originalPage;backgroundPage=background;renderedBackground=background;diagnosticsPage=diagnostics;
-            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomySession=session;
+            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomyRechargeExpanded=recharge;autonomySession=session;
             System.arraycopy(expanded,0,sections,0,sections.length);timelineZoom.scale=zoom;timelineZoom.offset=offset;
             timelineGesture=false;timelineRenderPending=false;
         }

@@ -1,0 +1,75 @@
+package ua.svitlyachok.app;
+
+import java.util.*;
+
+/** Pure, passive charge-cycle estimate. The 100% and 95% anchors are assumptions, not device readings. */
+final class RechargeCycleMath {
+    static final int DEFAULT_WATTS=500, MIN_WATTS=1, MAX_WATTS=100000, MAX_HISTORY=180;
+    static final int UNKNOWN=0, TOP_UP=1, AFTER_OUTAGE=2;
+    static final long END_STABLE=120_000L, HOUR=3_600_000L;
+    static final class Cycle {
+        final long from,to,idle;final int kind,watts;
+        Cycle(long from,long to,long idle,int kind,int watts){this.from=from;this.to=to;this.idle=idle;this.kind=kind;this.watts=watts;}
+    }
+    static final class State {
+        int threshold=DEFAULT_WATTS,kind=UNKNOWN,outagePercent=-1;
+        long full,lastSample,lastGap,charging,lowSince,idle,outageAt,outageFull;
+        boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false;
+        final ArrayList<Cycle> cycles=new ArrayList<>();
+        void interrupt(){
+            unverified|=charging>0||full>0||afterOutage;
+            continuous=false;lastSample=lastGap=charging=lowSince=idle=0;kind=UNKNOWN;
+        }
+        void configure(int watts){
+            if(threshold!=watts){interrupt();threshold=watts;}
+        }
+        int count(){
+            int n=0;for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0)n++;return n;
+        }
+        double average(){
+            double total=0;int n=0;
+            for(Cycle c:cycles)if(c.kind==TOP_UP&&c.watts==threshold&&c.idle>0){total+=c.idle;n++;}
+            return n==0?Double.NaN:total/n;
+        }
+        boolean fresh(long at){return lastSample>0&&lastGap>0&&at>=lastSample&&at-lastSample<=lastGap;}
+        int estimate(long at){
+            double avg=average();
+            if(!continuous||charging!=0||full<=0||at<full||!fresh(at)||!Double.isFinite(avg)||avg<=0)return -1;
+            return (int)Math.round(Math.max(95,Math.min(100,100-5*(at-full)/avg)));
+        }
+        /** Freeze the estimate at the actual recorded OFF boundary, before invalidating continuity. */
+        void outage(long at){
+            if(at<=0||at<=outageAt)return;
+            outagePercent=estimate(at);outageUncertain=outagePercent<0&&(charging!=0||afterOutage||unverified||count()>0);outageAt=at;outageFull=full>0&&full<=at?full:0;
+            interrupt();afterOutage=true;
+        }
+        /** Only fresh chronological readings from the primary socket with the grid online enter here. */
+        void sample(long at,double watts,long gap){
+            if(at<=0||at<=lastSample||gap<=0||!Double.isFinite(watts)||watts<0)return;
+            if(lastSample>0&&at-lastSample>lastGap)interrupt();
+            lastSample=at;lastGap=gap;
+            if(watts>threshold){
+                lowSince=0;
+                if(charging==0){
+                    charging=at;
+                    idle=continuous&&full>0&&at>full&&!afterOutage?at-full:0;
+                    kind=afterOutage?AFTER_OUTAGE:idle>0?TOP_UP:UNKNOWN;
+                }
+                return;
+            }
+            if(charging==0)return;
+            if(lowSince==0){lowSince=at;return;}
+            if(at-lowSince<END_STABLE)return;
+            // Save the first lower observation as the approximate end, only after sustained readings.
+            long end=lowSince;
+            if(end>charging){
+                cycles.add(new Cycle(charging,end,idle,kind,threshold));
+                while(cycles.size()>MAX_HISTORY)cycles.remove(0);
+                full=end;continuous=true;afterOutage=false;unverified=false;
+            }
+            charging=lowSince=idle=0;kind=UNKNOWN;
+        }
+        /** Distinguish automatic estimates from assumptions; do not change a frozen manual start. */
+        int initial(long at){return outageAt==at?outagePercent:-1;}
+    }
+}

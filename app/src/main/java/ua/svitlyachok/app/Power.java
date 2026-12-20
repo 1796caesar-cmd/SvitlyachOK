@@ -9,7 +9,7 @@ final class Power {
     static final String ENABLED="power_monitor_enabled",SHOW_HOME="power_show_home";
     static boolean enabled(Context c){return Store.prefs(c).getBoolean(ENABLED,true);}
     static boolean showHome(Context c){return enabled(c)&&Store.prefs(c).getBoolean(SHOW_HOME,true);}
-    static synchronized void setEnabled(Context c,boolean enabled){Store.prefs(c).edit().putBoolean(ENABLED,enabled).apply();if(!enabled)reset(c);}
+    static synchronized void setEnabled(Context c,boolean enabled){Store.prefs(c).edit().putBoolean(ENABLED,enabled).apply();if(!enabled){StationRecharge.interrupt(c);reset(c);}}
     private static final Map<String,PowerMath.Sample> current=new HashMap<>();
     private static final Map<String,Long> blocked=new HashMap<>();
     static long gap(Context c){int seconds=Voltage.interval(c);return seconds==0?300000L:Math.min(PowerMath.MAX_GAP,Math.max(60000L,(2L*seconds+30)*1000L));}
@@ -28,7 +28,7 @@ final class Power {
         long now=System.currentTimeMillis();if(t<=0||t>now+60000L||now-t>300000L)return false;t=Math.min(t,now);
         if(t<=blocked.getOrDefault(id,0L))return false;
         PowerMath.Sample old=current.get(id);if(old!=null&&t<=old.t)return t==old.t;
-        PowerMath.Sample s=new PowerMath.Sample(t,watts,gap(c));current.put(id,s);PowerSamples.record(c,id,t,watts,s.gap);return true;
+        PowerMath.Sample s=new PowerMath.Sample(t,watts,gap(c));current.put(id,s);PowerSamples.record(c,id,t,watts,s.gap);StationRecharge.sample(c,id,watts,t,s.gap);return true;
     }
     static final class Decoder {
         int dp=-1,scale=1;String code="cur_power";double unit=1;

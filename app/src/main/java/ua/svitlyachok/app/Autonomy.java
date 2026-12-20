@@ -121,8 +121,8 @@ final class Autonomy {
     static void settings(MainActivity a){
         LinearLayout card=a.tile(a.body,false);
         Switch toggle=new Switch(a);toggle.setText("Автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
-        toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();AutonomyReminder.reset(a);AutonomyForecast.sync(a);if(!on&&a.page==4)a.page=0;a.render();});
-        if(enabled(a)){a.add(card,smallButton(a,AutonomyForecast.threshold(a)>0?"Попередження про заряд: "+AutonomyForecast.threshold(a)+"%":"Попередження про заряд: вимкнено",()->lowWarning(a)),7);int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);}
+        toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on)StationRecharge.interrupt(a);AutonomyReminder.reset(a);AutonomyForecast.sync(a);if(!on&&a.page==4)a.page=0;a.render();});
+        if(enabled(a)){a.add(card,smallButton(a,AutonomyForecast.threshold(a)>0?"Попередження про заряд: "+AutonomyForecast.threshold(a)+"%":"Попередження про заряд: вимкнено",()->lowWarning(a)),7);int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);StationRechargeUi.settings(a,card);}
     }
     private static void lowWarning(MainActivity a){
         Modal modal=new Modal(a,"Попередження про низький заряд");
@@ -169,7 +169,7 @@ final class Autonomy {
     private static GradientDrawable fieldBackground(MainActivity a,boolean focus){
         GradientDrawable g=new GradientDrawable();g.setColor(a.DARK);g.setCornerRadius(a.dp(12));g.setStroke(a.dp(focus?2:1),focus?a.YELLOW:a.EDGE);return g;
     }
-    private static EditText numberField(MainActivity a,int digits,int size,String description){
+    static EditText numberField(MainActivity a,int digits,int size,String description){
         EditText field=new EditText(a);
         field.setId(View.generateViewId());field.setSingleLine(true);field.setInputType(InputType.TYPE_CLASS_NUMBER);
         field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(digits)});
@@ -297,6 +297,7 @@ final class Autonomy {
             a.add(status,a.button("Завершити моніторинг",false,()->entry(a,Mode.FINISH,null,running.id)),6);
         }
         reminders(a,status,running);
+        StationRechargeUi.show(a);
         if(all.isEmpty()){
             a.add(a.body,a.text("Після початку серії введіть заряд станції. Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),10);
             return;

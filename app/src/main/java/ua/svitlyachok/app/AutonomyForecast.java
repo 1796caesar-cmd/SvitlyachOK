@@ -13,13 +13,14 @@ import org.json.*;
 final class AutonomyForecast {
     private static final String KEY="manual_autonomy_outage_forecast_v1", THRESHOLD="manual_autonomy_low_percent", ALERT="manual_autonomy_alert_outage";
     private static final int NOTICE=0x53564132;
+    private static final int ASSUMED=0, RECHARGE=1, MANUAL=2, UNKNOWN=3;
     private static final class State {
-        long outage;int initial=100;
+        long outage;int initial=100,source=ASSUMED;
         final List<AutonomyComparison.Change> changes=new ArrayList<>();
     }
     static final class Result {
-        final AutonomyForecastMath.Estimate estimate;final AutonomyComparison.Load load;final int initial;final long anchor;
-        Result(AutonomyForecastMath.Estimate estimate,AutonomyComparison.Load load,int initial,long anchor){this.estimate=estimate;this.load=load;this.initial=initial;this.anchor=anchor;}
+        final AutonomyForecastMath.Estimate estimate;final AutonomyComparison.Load load;final int initial,startPercent,source;final long anchor;
+        Result(AutonomyForecastMath.Estimate estimate,AutonomyComparison.Load load,int initial,long anchor,int startPercent,int source){this.estimate=estimate;this.load=load;this.initial=initial;this.anchor=anchor;this.startPercent=startPercent;this.source=source;}
     }
     static int threshold(Context c){return Math.max(0,Math.min(100,Store.prefs(c).getInt(THRESHOLD,20)));}
     static void setThreshold(Context c,int value){Store.prefs(c).edit().putInt(THRESHOLD,Math.max(0,Math.min(100,value))).apply();if(value==0)dismiss(c);sync(c);}
@@ -27,7 +28,7 @@ final class AutonomyForecast {
         State state=new State();
         try{
             JSONObject o=new JSONObject(Store.prefs(c).getString(KEY,"{}"));
-            state.outage=o.optLong("outage");state.initial=Math.max(0,Math.min(100,o.optInt("initial",100)));
+            state.outage=o.optLong("outage");state.initial=Math.max(0,Math.min(100,o.optInt("initial",100)));state.source=o.optInt("source",state.initial==100?ASSUMED:MANUAL);
             JSONArray list=o.optJSONArray("changes");if(list!=null)for(int i=0;i<list.length();i++){
                 JSONObject change=list.getJSONObject(i);Map<String,String> map=new LinkedHashMap<>();
                 JSONObject names=change.getJSONObject("devices");Iterator<String> namesIt=names.keys();while(namesIt.hasNext()){String id=namesIt.next();map.put(id,names.getString(id));}
@@ -40,7 +41,7 @@ final class AutonomyForecast {
         try{
             JSONArray changes=new JSONArray();
             for(AutonomyComparison.Change ch:state.changes)changes.put(new JSONObject().put("at",ch.at).put("known",ch.load.known).put("devices",new JSONObject(ch.load.devices)));
-            Store.prefs(c).edit().putString(KEY,new JSONObject().put("outage",state.outage).put("initial",state.initial).put("changes",changes).toString()).apply();
+            Store.prefs(c).edit().putString(KEY,new JSONObject().put("outage",state.outage).put("initial",state.initial).put("source",state.source).put("changes",changes).toString()).apply();
         }catch(JSONException ignored){}
     }
     private static Store.Event last(List<Store.Event> events){return events.isEmpty()?null:events.get(events.size()-1);}
@@ -68,8 +69,21 @@ final class AutonomyForecast {
         // A manually entered starting measurement may be backdated to just
         // before the outage. Never inherit the previous outage's charge.
         long onlineSince=events.size()>1?events.get(events.size()-2).time:0;
-        int initial=AutonomyForecastMath.startingPercent(activeSamples(c,readings),onlineSince,e.time,state.initial);
-        if(initial!=state.initial){state.initial=initial;changed=true;}
+        onlineSince=Math.max(onlineSince,StationRecharge.lastFullBefore(c,e.time));
+        // Reconcile the frozen automatic start, including if UI and the monitor
+        // processed the OFF event concurrently. A real manual anchor wins.
+        if(state.source!=MANUAL){
+            int measured=StationRecharge.initial(c,e.time);
+            if(measured>=0&&(state.initial!=measured||state.source!=RECHARGE)){
+                state.initial=measured;state.source=RECHARGE;changed=true;
+            }else if(measured<0&&state.source==ASSUMED&&StationRecharge.initialUnknown(c,e.time)){
+                state.source=UNKNOWN;changed=true;
+            }
+        }
+        int manual=manualStart(activeSamples(c,readings),onlineSince,e.time);
+        if(manual>=0&&(manual!=state.initial||state.source!=MANUAL)){
+            state.initial=manual;state.source=MANUAL;changed=true;
+        }
         if(changed)save(c,state);
         if(!MonitorService.visibleConnected){dismiss(c);return;}
         int threshold=threshold(c);
@@ -85,6 +99,11 @@ final class AutonomyForecast {
         for(Autonomy.Reading r:readings)if(r.time<=now&&r.time/60000>=outage/60000)return true;
         return false;
     }
+    private static int manualStart(List<AutonomyComparison.Sample> samples,long since,long at){
+        long latest=Long.MIN_VALUE;int percent=-1;
+        for(AutonomyComparison.Sample r:samples)if(r.time>=since&&r.time<=at&&r.time>=latest&&r.percent>=0&&r.percent<=100){latest=r.time;percent=r.percent;}
+        return percent;
+    }
     private static List<AutonomyComparison.Sample> activeSamples(Context c,List<Autonomy.Reading> readings){
         String active=Autonomy.activeId(c);List<AutonomyComparison.Sample> result=new ArrayList<>();
         for(Autonomy.Reading r:readings)if(!active.isEmpty()&&active.equals(r.session))result.add(new AutonomyComparison.Sample(r.time,r.percent));
@@ -99,7 +118,7 @@ final class AutonomyForecast {
         return segments;
     }
     private static Result calculate(Context c,State state,List<Autonomy.Reading> readings,long now){
-        long anchor=state.outage;int percent=state.initial;
+        long anchor=state.outage;int percent=state.source==UNKNOWN?-1:state.initial;
         for(Autonomy.Reading r:readings)if(r.time<=now){
             // Latest actual reading within this outage, even if the manual
             // series was completed. Match minute-resolution manual input.
@@ -108,15 +127,20 @@ final class AutonomyForecast {
             }
         }
         AutonomyComparison.Load load=state.changes.isEmpty()?AutonomyLoadStore.load(AutonomyLoadStore.profile(c)):state.changes.get(state.changes.size()-1).load;
-        return new Result(AutonomyForecastMath.estimate(percent,anchor,now,state.changes,segments(c,readings,now)),load,percent,anchor);
+        return new Result(AutonomyForecastMath.estimate(percent<0?Double.NaN:percent,anchor,now,state.changes,segments(c,readings,now)),load,percent,anchor,state.source==UNKNOWN?-1:state.initial,state.source);
     }
     private static Result standby(Context c){
         long now=System.currentTimeMillis();
         Store.Event e=last(Store.events(c));
         List<Autonomy.Reading> readings=Autonomy.read(c);
         AutonomyComparison.Load load=AutonomyLoadStore.load(AutonomyLoadStore.profile(c));
-        int percent=AutonomyForecastMath.startingPercent(activeSamples(c,readings),e==null?0:e.time,now,100);
-        return new Result(AutonomyForecastMath.standby(percent,load,segments(c,readings,now)),load,percent,now);
+        long since=e==null?0:e.time;int auto=-1;boolean uncertain=false;
+        if(e!=null&&e.online){since=Math.max(since,StationRecharge.lastFullBefore(c,now));auto=StationRecharge.standby(c,now);uncertain=StationRecharge.standbyUnknown(c,now);}
+        int manual=manualStart(activeSamples(c,readings),since,now);
+        int percent=manual>=0?manual:auto>=0?auto:uncertain?-1:100;
+        int source=manual>=0?MANUAL:auto>=0?RECHARGE:uncertain?UNKNOWN:ASSUMED;
+        AutonomyForecastMath.Estimate estimate=percent<0?new AutonomyForecastMath.Estimate(Double.NaN,AutonomyForecastMath.rate(load,segments(c,readings,now))):AutonomyForecastMath.standby(percent,load,segments(c,readings,now));
+        return new Result(estimate,load,percent,now,percent,source);
     }
     static synchronized Result current(Context c){
         if(!Autonomy.enabled(c)||!monitoring(c)||!MonitorService.visibleConnected)return null;
@@ -136,15 +160,16 @@ final class AutonomyForecast {
         if(live){
             if(e.known())a.autonomyForecastValue.setText("≈ "+Math.round(e.percent)+"%  ·  "+remaining);
             else a.autonomyForecastValue.setText("—%  ·  час невідомий");
-            detail=e.known()?"Розрахунково · "+rate:"Від "+result.initial+"% · "+(Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для цього набору");
+            String start=result.startPercent<0?"Старт невідомий":"Старт "+(result.source==RECHARGE?"≈ ":"")+result.startPercent+"%"+(result.source==ASSUMED?" (умовно)":result.source==MANUAL?" (замір)":"");
+            detail=start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
         }else{
             // Explicitly conditional, not a live reading of station charge.
             // No countdown or low-charge coloring while grid state isn't confirmed OFF.
-            a.autonomyForecastValue.setText("Від "+result.initial+"%  ·  "+remaining);
+            a.autonomyForecastValue.setText(result.initial<0?"—%  ·  час невідомий":"Від "+result.initial+"%  ·  "+remaining);
             Store.Event last=last(Store.events(a));
             String status=monitoring(a)&&MonitorService.visibleConnected&&last!=null?
                     (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
-            detail=status+" · "+rate;
+            detail=status+" · "+(result.source==UNKNOWN?"внесіть заряд":result.source==ASSUMED&&StationRecharge.enabled(a)?"100% умовно · "+rate:result.source==RECHARGE?"за підзаряджаннями · "+rate:rate);
         }
         a.autonomyForecastValue.setTextColor(live&&e.low(threshold(a))?0xffff9a9a:a.YELLOW);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));

@@ -23,7 +23,7 @@ final class Sockets {
     static String name(Context c,String id){Device d=get(c,id);return d==null?Store.prefs(c).getString(key(id,"name"),id):d.name;}
     static String key(String id,String base){return "socket:"+id+":"+base;}
     static void save(Context c,List<Device> all){
-        if(all.isEmpty())return;Device main=all.get(0);SharedPreferences.Editor ed=Store.prefs(c).edit();JSONArray arr=new JSONArray();
+        if(all.isEmpty())return;Device main=all.get(0);String prior=primary(c);if(!prior.equals(main.id))StationRecharge.interrupt(c,prior);SharedPreferences.Editor ed=Store.prefs(c).edit();JSONArray arr=new JSONArray();
         for(int i=0;i<all.size();i++){Device d=all.get(i);ed.putString(key(d.id,"name"),d.name);if(i>0)try{arr.put(new JSONObject().put("id",d.id).put("owner",d.owner).put("name",d.name));}catch(JSONException ignored){}}
         ed.putString("device_id",main.id).putString("tuya_owner",main.owner).putString("name",main.name).putString(LIST,arr.toString()).apply();
     }

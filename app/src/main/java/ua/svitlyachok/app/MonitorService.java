@@ -137,6 +137,7 @@ public class MonitorService extends Service {
     }
     private void publishStatus(String s,boolean live){
         visibleConnected=live;
+        if(!live)StationRecharge.interrupt(this);
         Store.prefs(this).edit().putString("monitor_status",s).apply();
         getSystemService(NotificationManager.class).notify(1901,note(live,false));
         AutonomyForecast.sync(this);
@@ -185,6 +186,7 @@ public class MonitorService extends Service {
         if(last!=null&&(last.online==online||t<last.time))return;
         if(!online){Power.invalidate(this,id,t,false);Voltage.unavailable(this);}
         Store.add(this,t,online,snapshot);
+        StationRecharge.grid(this,id,online,t);
         if(last==null)return;
         String body=online?"Світла не було: "+((last.snapshot||snapshot)&&t-last.time>=60000L?"приблизно ":"")+outageDuration(t-last.time):"";
         PushService.notice(this,online?PushService.ON:PushService.OFF,online?"🟢 Світло з’явилося":"🔴 Світло зникло",body);
@@ -289,7 +291,7 @@ public class MonitorService extends Service {
         }}
         if(!stopped)stopSelf();}
     @Override public synchronized void onDestroy(){
-        stopped=true;connected=false;visibleConnected=false;AutonomyForecast.monitorStopped(this);
+        stopped=true;connected=false;visibleConnected=false;StationRecharge.interrupt(this);AutonomyForecast.monitorStopped(this);
         Power.reset(this);
         if(networkCallback!=null){try{getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);}catch(RuntimeException ignored){}networkCallback=null;}
         scheduleExecutor.shutdownNow();secondary.stop();synchronized(retryLock){retryLock.notifyAll();}
