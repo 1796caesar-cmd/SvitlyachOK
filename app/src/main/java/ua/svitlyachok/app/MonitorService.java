@@ -22,6 +22,10 @@ public class MonitorService extends Service {
     private volatile boolean stopped;
     private final SecondaryVoltage secondary=new SecondaryVoltage(this);
     private volatile long lastConfirmedAt;
+    // Cached state of the ongoing notification. The watchdog reuses its
+    // existing timer; recalculating the estimate never contacts the station.
+    private long shadeForecastMinute=-1;
+    private boolean shadeOutage,shadeAutonomy;
     private Thread worker;
     private final MonitorWatchdog watchdog=new MonitorWatchdog(this);
     private volatile MqttClient client;
@@ -115,12 +119,15 @@ public class MonitorService extends Service {
         d.draw(new Canvas(bitmap));
         return bitmap;
     }
-    Notification note(boolean live, boolean checking){
+    synchronized Notification note(boolean live, boolean checking){
         PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         String title=checking?"Перевіряємо статус…":"Статус світла невідомий";
         String body=checking?"":"Очікуємо відновлення зв’язку";
         int icon=R.drawable.ic_sun_unknown;
         int accent=0xff9db3cc;
+        shadeOutage=false;
+        shadeAutonomy=Autonomy.enabled(this);
+        shadeForecastMinute=System.currentTimeMillis()/60000L;
         if(live){
             ArrayList<Store.Event> events=Store.events(this);
             if(!events.isEmpty()){
@@ -128,19 +135,43 @@ public class MonitorService extends Service {
                 title=last.online?"☀ Світло є":"☀̸ Світла немає";
                 icon=last.online?R.drawable.ic_sun_on:R.drawable.ic_sun_off;
                 accent=last.online?0xffffd324:0xff9db3cc;
-                body="Станом на "+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date(lastConfirmedAt>0?lastConfirmedAt:System.currentTimeMillis()));
+                SimpleDateFormat clock=new SimpleDateFormat("HH:mm",new Locale("uk","UA"));
+                if(last.online){
+                    body="Станом на "+clock.format(new Date(lastConfirmedAt>0?lastConfirmedAt:System.currentTimeMillis()));
+                }else{
+                    shadeOutage=true;
+                    // Keep the detected outage time, rather than the time of
+                    // the latest backup check. Use two short visible lines.
+                    title+=" "+clock.format(new Date(last.time));
+                    body="";
+                    if(shadeAutonomy&&Store.prefs(this).getBoolean("monitor_enabled",false)){
+                        AutonomyForecast.Result forecast=AutonomyForecast.current(this);
+                        if(forecast!=null&&forecast.estimate.known())
+                            body="Станція ≈ "+Math.round(forecast.estimate.percent)+"%";
+                    }
+                }
             }
         }
         return new Notification.Builder(this,CHANNEL).setSmallIcon(icon).setLargeIcon(shadeSun(icon,accent)).setColor(accent)
                 .setContentTitle(title).setContentText(body).setContentIntent(pi)
                 .setShowWhen(false).setOngoing(true).setOnlyAlertOnce(true).build();
     }
+    // No new service, alarm, or polling. During a confirmed outage, refresh
+    // the local calculation once per minute (or when Autonomy is toggled).
+    synchronized void refreshShadeForecast(){
+        if(stopped||!visibleConnected||!shadeOutage||!Store.prefs(this).getBoolean("monitor_enabled",false))return;
+        boolean enabled=Autonomy.enabled(this);
+        long minute=System.currentTimeMillis()/60000L;
+        if(enabled==shadeAutonomy&&(!enabled||minute==shadeForecastMinute))return;
+        if(enabled)AutonomyForecast.sync(this);
+        getSystemService(NotificationManager.class).notify(1901,note(true,false));
+    }
     private void publishStatus(String s,boolean live){
         visibleConnected=live;
         StationRecharge.coverage(this,live);
         Store.prefs(this).edit().putString("monitor_status",s).apply();
-        getSystemService(NotificationManager.class).notify(1901,note(live,false));
         AutonomyForecast.sync(this);
+        getSystemService(NotificationManager.class).notify(1901,note(live,false));
     }
     private void commitLoss(){
         if(grace.visible && grace.expired(SystemClock.elapsedRealtime())){
@@ -303,4 +334,3 @@ public class MonitorService extends Service {
         Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();
     }
 }
-
