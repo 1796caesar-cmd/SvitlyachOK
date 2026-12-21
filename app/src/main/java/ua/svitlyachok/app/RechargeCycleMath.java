@@ -6,7 +6,7 @@ import java.util.*;
 final class RechargeCycleMath {
     static final int DEFAULT_WATTS=500, MIN_WATTS=1, MAX_WATTS=100000, MAX_HISTORY=180;
     static final int UNKNOWN=0, TOP_UP=1, AFTER_OUTAGE=2;
-    static final long END_STABLE=120_000L, HOUR=3_600_000L, DEFAULT_LOSS=5*60_000L;
+    static final long SHORT_VOLTAGE_LIMIT=60_000L, END_STABLE=120_000L, HOUR=3_600_000L, DEFAULT_LOSS=5*60_000L;
     static final class Cycle {
         final long from,to,idle,missing;final int kind,watts;
         Cycle(long from,long to,long idle,int kind,int watts){this(from,to,idle,kind,watts,0);}
@@ -25,6 +25,8 @@ final class RechargeCycleMath {
         boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false,outageBasis=false;
         final ArrayList<Cycle> cycles=new ArrayList<>();
         final ArrayList<Exclusion> exclusions=new ArrayList<>();
+        // User decisions are independent of the automatic replay and power threshold.
+        final ArrayList<Exclusion> topUps=new ArrayList<>();
         void interrupt(){
             unverified|=charging>0||full>0||afterOutage;
             continuous=false;lastSample=lastGap=charging=lowSince=idle=lossAt=dataAt=missing=0;kind=UNKNOWN;
@@ -40,13 +42,34 @@ final class RechargeCycleMath {
             else if(!exclusions.removeIf(x->x.matches(from,to)))return false;
             refreshFrozenEstimate();return true;
         }
-        private boolean candidate(Cycle c){return c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit;}
+        boolean manualTopUp(Cycle c){for(Exclusion x:topUps)if(x.matches(c.from,c.to))return true;return false;}
+        boolean setTopUp(long from,long to,boolean value){
+            if(from<=0||to<=from)return false;
+            if(value){
+                for(Exclusion x:topUps)if(x.matches(from,to))return false;
+                topUps.add(new Exclusion(from,to));
+            }else if(!topUps.removeIf(x->x.matches(from,to)))return false;
+            refreshFrozenEstimate();return true;
+        }
+        // Preserve the original measured interval and classification. A manual
+        // top-up can use the preceding known charge end, never an invented one.
+        Cycle effective(Cycle c){
+            if(!manualTopUp(c))return c;
+            long idle=c.idle;
+            if(idle<=0){
+                long prev=0;
+                for(Cycle r:cycles)if(r!=c&&r.to<=c.from&&r.to>prev)prev=r.to;
+                if(prev>0&&prev<c.from)idle=c.from-prev;
+            }
+            return new Cycle(c.from,c.to,idle,TOP_UP,c.watts,c.missing);
+        }
+        private boolean candidate(Cycle c){c=effective(c);return c.kind==TOP_UP&&c.watts==threshold&&c.idle>0&&c.missing<=gapLimit;}
         int excludedCount(){int n=0;for(Cycle c:cycles)if(candidate(c)&&excluded(c))n++;return n;}
         int count(){int n=0;for(Cycle c:cycles)if(candidate(c)&&!excluded(c))n++;return n;}
         double average(){return averageBefore(Long.MAX_VALUE);}
         private double averageBefore(long at){
             double total=0;int n=0;
-            for(Cycle c:cycles)if(c.to<=at&&candidate(c)&&!excluded(c)){total+=c.idle;n++;}
+            for(Cycle c:cycles)if(c.to<=at&&candidate(c)&&!excluded(c)){total+=effective(c).idle;n++;}
             return n==0?Double.NaN:total/n;
         }
         boolean fresh(long at){return lastSample>0&&lastGap>0&&at>=lastSample&&at-lastSample<=lastGap+gapLimit
@@ -63,6 +86,9 @@ final class RechargeCycleMath {
             missing=Math.max(missing,ms);
             if(charging>0)lowSince=0; // Never confirm a stable end during missing telemetry.
         }
+        /** A completed, voltage-correlated sub-minute OFF/ON pair is
+         * uncertain telemetry, not proof of a discharge. Honor the gap limit. */
+        void shortVoltage(long duration){bridge(Math.max(1,duration));}
         void lost(long at){if(at>0&&lossAt==0)lossAt=at;}
         void restored(long at){
             if(lossAt>0&&at>=lossAt){long ms=at-lossAt;lossAt=0;bridge(ms);}

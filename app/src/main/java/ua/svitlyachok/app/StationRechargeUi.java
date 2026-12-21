@@ -46,6 +46,8 @@ final class StationRechargeUi {
         heading.addView(a.text(a.autonomyRechargeExpanded?"⌃":"⌄",24,a.YELLOW,true));card.addView(heading);
         a.press(heading,()->{a.autonomyRechargeExpanded=!a.autonomyRechargeExpanded;a.render();});
         if(!a.autonomyRechargeExpanded)return;
+        // A revised history algorithm automatically imports once for this configuration.
+        StationRecharge.requestHistory(a,false);
         RechargeCycleMath.State s=StationRecharge.view(a);
         String id=Sockets.primary(a);boolean monitoring=Store.prefs(a).getBoolean("monitor_enabled",false);
         long now=System.currentTimeMillis();
@@ -76,7 +78,7 @@ final class StationRechargeUi {
             a.add(card,a.text(String.format(new Locale("uk","UA"),"≈ %.1f %%/добу · циклів: %d",day,s.count()),14,a.WHITE,false),3);
         }
         if(s.excludedCount()>0)a.add(card,a.text("Виключено вручну: "+s.excludedCount(),13,a.MUTED,false),4);
-        a.add(card,a.text("100% і 95% — умовні рівні. Відключення світла й довгі прогалини виключаються. Допустимі розриви зв’язку позначаються як приблизні.",12,a.MUTED,false),7);
+        a.add(card,a.text("100% і 95% — умовні рівні. Реальні відключення та довгі прогалини виключаються. Збої через напругу менше 1 хв і допустимі розриви позначаються як приблизні. Тип заряджання можна уточнити вручну.",12,a.MUTED,false),7);
         a.add(card,a.text("Історія заряджань",17,a.WHITE,true),12);
         long scan=StationRecharge.historyAt(a);
         if(scan>0)a.add(card,a.text("Переглянуто 3 доби · "+StationRecharge.historyRows(a)+" замірів · "+a.date(scan),12,a.MUTED,false),4);
@@ -86,13 +88,21 @@ final class StationRechargeUi {
         }),6);
         if(s.cycles.isEmpty()){a.add(card,a.text("Немає завершених заряджань",13,a.MUTED,false),5);return;}
         for(int i=s.cycles.size()-1;i>=0;i--){
-            RechargeCycleMath.Cycle r=s.cycles.get(i);boolean excluded=s.excluded(r);LinearLayout row=a.vertical();row.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));a.raised(row,false,false);
+            RechargeCycleMath.Cycle raw=s.cycles.get(i),r=s.effective(raw);boolean excluded=s.excluded(raw),manual=s.manualTopUp(raw);LinearLayout row=a.vertical();row.setPadding(a.dp(10),a.dp(8),a.dp(10),a.dp(8));a.raised(row,false,false);
             row.addView(a.text(a.date(r.from)+" – "+a.date(r.to),14,a.WHITE,true));
             String label=r.kind==RechargeCycleMath.TOP_UP?"Підзаряджання":r.kind==RechargeCycleMath.AFTER_OUTAGE?"Заряджання після відключення":"Заряджання · початковий заряд невідомий";
-            a.add(row,a.text(label,13,a.MUTED,false),3);
+            a.add(row,a.text(label+(manual?" · вручну":""),13,a.MUTED,false),3);
             a.add(row,a.text("Тривалість: "+(r.to-r.from<60000?"менше 1 хв":MainActivity.duration(r.to-r.from))+" · поріг "+r.watts+" Вт",12,a.MUTED,false),3);
-            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(excluded?" (виключено вручну)":r.missing>s.gapLimit?" (поза допустимим розривом)":r.missing>0?" (приблизно)":""),13,excluded?a.MUTED:a.YELLOW,true),3);
+            if(r.kind==RechargeCycleMath.TOP_UP&&r.idle>0)a.add(row,a.text("100% → 95%: "+MainActivity.duration(r.idle)+(excluded?" (виключено вручну)":r.missing>s.gapLimit?" (поза допустимим розривом)":manual||r.missing>0?" (приблизно)":""),13,excluded?a.MUTED:a.YELLOW,true),3);
+            if(!manual&&r.kind==RechargeCycleMath.AFTER_OUTAGE)a.add(row,a.text("Не враховано автоматично: зафіксовано відключення.",12,a.MUTED,false),3);
+            if(manual&&r.idle<=0)a.add(row,a.text("Не враховано: немає часу попереднього завершення заряджання.",12,a.MUTED,false),3);
             if(r.missing>0)a.add(row,a.text("Найдовша врахована прогалина: "+Math.max(1,(r.missing+59999)/60000)+" хв",12,a.MUTED,false),3);
+            if(manual||raw.kind!=RechargeCycleMath.TOP_UP){
+                a.add(row,Autonomy.smallButton(a,manual?"Повернути автоматичний тип":"Позначити як підзаряджання",()->{
+                    if(!StationRecharge.setTopUp(a,id,raw.from,raw.to,!manual))Toast.makeText(a,"Історія змінилася. Спробуйте ще раз.",Toast.LENGTH_SHORT).show();
+                    AutonomyForecast.sync(a);a.render();
+                }),5);
+            }
             Switch omit=AutonomyLoadUi.toggle(a,"Не враховувати",excluded);
             a.add(row,omit,4);omit.setOnCheckedChangeListener((v,on)->{
                 if(!StationRecharge.setExcluded(a,id,r.from,r.to,on))Toast.makeText(a,"Історія змінилася. Спробуйте ще раз.",Toast.LENGTH_SHORT).show();
