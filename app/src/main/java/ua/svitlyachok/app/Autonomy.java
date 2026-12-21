@@ -380,7 +380,7 @@ final class Autonomy {
         // The percent wheel stops at 0 and 100 rather than wrapping.
         LinearLayout.LayoutParams chargeLp=new LinearLayout.LayoutParams(-1,a.dp(126));chargeLp.topMargin=a.dp(6);modal.panel.addView(charge,chargeLp);
         TextView suggestion=a.text("",12,a.MUTED,false);
-        if(mode==Mode.ADD||mode==Mode.FINISH)modal.add(suggestion,5);
+        if(mode!=Mode.EDIT)modal.add(suggestion,5);
         Calendar initial=Calendar.getInstance();if(old!=null)initial.setTimeInMillis(old.time);
         modal.add(a.text("Час заміру",14,a.MUTED,true),12);
         ValueWheel hour=new ValueWheel(a,23,initial.get(Calendar.HOUR_OF_DAY),"Години",false);
@@ -392,17 +392,18 @@ final class Autonomy {
         // a charge manually. Opening and scrolling alone never saves a reading.
         boolean[] manuallyChanged={false},updating={false};
         ForecastInput forecast=new ForecastInput(a,target);
+        if(mode==Mode.START)AutonomyForecast.sync(a);
         Runnable updateSuggestion=()->{
-            if((mode!=Mode.ADD&&mode!=Mode.FINISH)||manuallyChanged[0])return;
+            if(mode==Mode.EDIT||manuallyChanged[0])return;
             long t;
             try{t=AutonomyTime.at(System.currentTimeMillis(),hour.getValue(),minute.getValue(),TimeZone.getDefault());}
             catch(IllegalArgumentException e){return;}
-            AutonomyMath.Suggestion prediction=forecast.at(t);
+            AutonomyMath.Suggestion prediction=mode==Mode.START?AutonomyForecast.startSuggestion(a,t):forecast.at(t);
             updating[0]=true;charge.setValue(prediction.percent);updating[0]=false;
-            suggestion.setText(prediction.estimated?"Прогноз: "+prediction.percent+"%. Перевірте фактичний заряд.":prediction.hasPrior?"Попередній заряд: "+prediction.percent+"%. Уточніть фактичний.":"Немає попередніх замірів. Виберіть фактичний заряд.");
+            suggestion.setText(prediction.estimated?"Прогноз на обраний час: "+prediction.percent+"%. Перевірте фактичний заряд.":prediction.hasPrior?"Попередній заряд: "+prediction.percent+"%. Уточніть фактичний.":mode==Mode.START?"Немає прогнозу на обраний час. Виберіть фактичний заряд.":"Немає попередніх замірів. Виберіть фактичний заряд.");
         };
         charge.setOnValueChangedListener((p,from,to)->{
-            if(!updating[0]){manuallyChanged[0]=true;if(mode==Mode.ADD||mode==Mode.FINISH)suggestion.setText("Заряд вибрано вручну: "+to+"%");}
+            if(!updating[0]){manuallyChanged[0]=true;if(mode!=Mode.EDIT)suggestion.setText("Заряд вибрано вручну: "+to+"%");}
         });
         hour.setOnValueChangedListener((p,from,to)->updateSuggestion.run());
         minute.setOnValueChangedListener((p,from,to)->updateSuggestion.run());

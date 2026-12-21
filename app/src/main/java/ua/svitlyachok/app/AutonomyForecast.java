@@ -137,6 +137,11 @@ final class AutonomyForecast {
         Store.Event e=last(Store.events(c));
         List<Autonomy.Reading> readings=Autonomy.read(c);
         AutonomyComparison.Load load=AutonomyLoadStore.load(AutonomyLoadStore.profile(c));
+        // If the last recorded status is OFF but no outage anchor is available,
+        // do not fall back to a misleading standby charge of 100%.
+        if(e!=null&&!e.online&&monitoring(c))return new Result(
+                new AutonomyForecastMath.Estimate(Double.NaN,AutonomyForecastMath.rate(load,segments(c,readings,now))),
+                load,-1,now,-1,UNKNOWN);
         long since=e==null?0:e.time;int auto=-1;boolean uncertain=false;
         if(e!=null&&e.online){since=Math.max(since,StationRecharge.lastFullBefore(c,now));auto=StationRecharge.standby(c,now);uncertain=StationRecharge.standbyUnknown(c,now);}
         int manual=manualStart(activeSamples(c,readings),since,now);
@@ -145,11 +150,36 @@ final class AutonomyForecast {
         AutonomyForecastMath.Estimate estimate=percent<0?new AutonomyForecastMath.Estimate(Double.NaN,AutonomyForecastMath.rate(load,segments(c,readings,now))):AutonomyForecastMath.standby(percent,load,segments(c,readings,now));
         return new Result(estimate,load,percent,now,percent,source);
     }
+    /** Use the same discharge calculation for the screen and the time picker.
+      * The 95% standby bound only determines the initial anchor; it must never
+      * limit the subsequent discharge. A known OFF anchor survives link loss,
+      * but the UI describes the result as conditional until reconnection. */
+    private static Result currentAt(Context c,long at){
+        if(!Autonomy.enabled(c)||!monitoring(c)||at>System.currentTimeMillis())return null;
+        Store.Event e=last(Store.events(c));State state=read(c);
+        if(e==null||e.online||state.outage!=e.time||e.time/60000>at/60000)return null;
+        return calculate(c,state,Autonomy.read(c),Math.max(at,e.time));
+    }
     static synchronized Result current(Context c){
-        if(!Autonomy.enabled(c)||!monitoring(c)||!MonitorService.visibleConnected)return null;
-        List<Store.Event> events=Store.events(c);Store.Event e=last(events);State state=read(c);
-        if(e==null||e.online||state.outage!=e.time)return null;
-        return calculate(c,state,Autonomy.read(c),System.currentTimeMillis());
+        return currentAt(c,System.currentTimeMillis());
+    }
+    /** Suggest, but never save, the first measurement of a new manual session. */
+    static synchronized AutonomyMath.Suggestion startSuggestion(Context c,long at){
+        long now=System.currentTimeMillis();
+        Result result=currentAt(c,at);
+        if(result!=null){
+            if(result.estimate.known())return new AutonomyMath.Suggestion((int)Math.round(result.estimate.percent),true,true);
+            // A known starting charge is useful even when there is no matching
+            // discharge history. Do not present it as a current estimate.
+            if(result.initial>=0&&(result.source!=ASSUMED||result.initial!=100))return new AutonomyMath.Suggestion(result.initial,true,false);
+        }else if(at<=now&&at/60000==now/60000&&monitoring(c)&&MonitorService.visibleConnected){
+            Store.Event e=last(Store.events(c));
+            if(e!=null&&e.online){
+                Result idle=standby(c);
+                if(idle.initial>=0&&idle.source!=ASSUMED)return new AutonomyMath.Suggestion(idle.initial,true,idle.source==RECHARGE);
+            }
+        }
+        return new AutonomyMath.Suggestion(100,false,false);
     }
     static void updateHome(MainActivity a){
         if(a.autonomyForecastValue==null||a.autonomyForecastDetail==null||!Autonomy.enabled(a))return;
@@ -164,7 +194,7 @@ final class AutonomyForecast {
             if(e.known())a.autonomyForecastValue.setText("≈ "+Math.round(e.percent)+"%  ·  "+remaining);
             else a.autonomyForecastValue.setText("—%  ·  час невідомий");
             String start=result.startPercent<0?"Старт невідомий":"Старт "+(result.source==RECHARGE?"≈ ":"")+result.startPercent+"%"+(result.source==ASSUMED?" (умовно)":result.source==MANUAL?" (замір)":"");
-            detail=start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
+            detail=(!MonitorService.visibleConnected?"За останнім статусом · ":"")+start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
         }else{
             // Explicitly conditional, not a live reading of station charge.
             // No countdown or low-charge coloring while grid state isn't confirmed OFF.
@@ -174,7 +204,7 @@ final class AutonomyForecast {
                     (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
             detail=status+" · "+(result.source==UNKNOWN?"внесіть заряд":result.source==ASSUMED&&StationRecharge.enabled(a)?"100% умовно · "+rate:result.source==RECHARGE?"за підзаряджаннями · "+rate:rate);
         }
-        a.autonomyForecastValue.setTextColor(live&&e.low(threshold(a))?0xffff9a9a:a.YELLOW);
+        a.autonomyForecastValue.setTextColor(live&&MonitorService.visibleConnected&&e.low(threshold(a))?0xffff9a9a:a.YELLOW);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));
     }
     static void monitorStopped(Context c){dismiss(c);}
