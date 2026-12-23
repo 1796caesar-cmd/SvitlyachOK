@@ -248,11 +248,26 @@ final class Autonomy {
         String key=activeId(a);
         LinearLayout card=a.compactTile(a.body,false,6,6,0f),header=a.horizontal();
         TextView title=a.text("Прогноз станції",15,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));a.press(title,()->open(a,key));
+        TextView adjust=smallButton(a,"Уточнити %",()->correctCharge(a));
+        adjust.setTextSize(12);adjust.setMinHeight(a.dp(32));adjust.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));
+        LinearLayout.LayoutParams adjustLp=new LinearLayout.LayoutParams(-2,-2);adjustLp.rightMargin=a.dp(4);header.addView(adjust,adjustLp);
         TextView add=smallButton(a,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
         add.setTextSize(12);add.setMinHeight(a.dp(32));add.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));header.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(header);
         a.autonomyForecastValue=a.text("",22,a.YELLOW,true);
+        a.press(a.autonomyForecastValue,()->correctCharge(a));
         a.add(card,a.autonomyForecastValue,1);a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
         AutonomyForecast.updateHome(a);
+    }
+    private static void correctCharge(MainActivity a){
+        Modal modal=new Modal(a,"Уточнити заряд станції");
+        modal.add(a.text("Вкажіть фактичний заряд зараз. Прогноз буде перераховано від цього значення.",14,a.MUTED,false),10);
+        ValueWheel wheel=new ValueWheel(a,100,AutonomyForecast.correctionSuggestion(a),"Фактичний заряд, відсотки",true);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,a.dp(126));lp.topMargin=a.dp(8);modal.panel.addView(wheel,lp);
+        modal.actions("Зберегти",()->{
+            AutonomyForecast.correct(a,wheel.getValue());
+            modal.dialog.dismiss();AutonomyForecast.updateHome(a);
+        });
+        modal.show();
     }
     private static void open(MainActivity a,String key){a.page=4;a.backgroundPage=false;a.diagnosticsPage=false;a.autonomySession=key;a.render();}
     private static void reminders(MainActivity a,LinearLayout card,AutonomySession running){

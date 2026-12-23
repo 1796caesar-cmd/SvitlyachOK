@@ -20,7 +20,7 @@ final class RechargeCycleMath {
     }
     static final class State {
         int threshold=DEFAULT_WATTS,kind=UNKNOWN,outagePercent=-1;
-        long full,lastSample,lastGap,charging,lowSince,idle,outageAt,outageFull,lossAt,dataAt,missing;
+        long full,lastSample,lastGap,charging,lastChargeStart,lowSince,idle,outageAt,outageFull,lossAt,dataAt,missing;
         long gapLimit=DEFAULT_LOSS;
         boolean continuous=false,afterOutage=false,outageUncertain=false,unverified=false,outageBasis=false;
         final ArrayList<Cycle> cycles=new ArrayList<>();
@@ -32,7 +32,7 @@ final class RechargeCycleMath {
             continuous=false;lastSample=lastGap=charging=lowSince=idle=lossAt=dataAt=missing=0;kind=UNKNOWN;
         }
         void configure(int watts){
-            if(threshold!=watts){interrupt();threshold=watts;cycles.clear();full=outageFull=0;outageBasis=false;outagePercent=-1;outageUncertain=outageAt>0;}
+            if(threshold!=watts){interrupt();threshold=watts;cycles.clear();full=outageFull=lastChargeStart=0;outageBasis=false;outagePercent=-1;outageUncertain=outageAt>0;}
         }
         boolean excluded(Cycle c){for(Exclusion x:exclusions)if(x.matches(c.from,c.to))return true;return false;}
         boolean setExcluded(long from,long to,boolean value){
@@ -67,7 +67,7 @@ final class RechargeCycleMath {
         int excludedCount(){int n=0;for(Cycle c:cycles)if(candidate(c)&&excluded(c))n++;return n;}
         int count(){int n=0;for(Cycle c:cycles)if(candidate(c)&&!excluded(c))n++;return n;}
         double average(){return averageBefore(Long.MAX_VALUE);}
-        private double averageBefore(long at){
+        double averageBefore(long at){
             double total=0;int n=0;
             for(Cycle c:cycles)if(c.to<=at&&candidate(c)&&!excluded(c)){total+=effective(c).idle;n++;}
             return n==0?Double.NaN:total/n;
@@ -110,6 +110,12 @@ final class RechargeCycleMath {
             return (int)Math.round(Math.max(95,Math.min(100,100-5*(at-full)/avg)));
         }
         int estimate(long at){return eligibleAt(at)?percent(at,full,averageBefore(at)):-1;}
+        // A measured charge is not forced back into the 95–100% band.
+        // Standby drain can be modelled only using learned top-up intervals.
+        static double idleFrom(double start,long elapsed,double avg){
+            if(!Double.isFinite(start)||elapsed<=0||!Double.isFinite(avg)||avg<=0)return start;
+            return Math.max(Math.min(95,start),start-5.0*elapsed/avg);
+        }
         void refreshFrozenEstimate(){
             if(!outageBasis||outageAt<=0)return;
             boolean previouslyKnown=outagePercent>=0;
@@ -133,7 +139,7 @@ final class RechargeCycleMath {
             if(watts>threshold){
                 lowSince=0;
                 if(charging==0){
-                    charging=at;
+                    charging=at;lastChargeStart=at;
                     idle=continuous&&full>0&&at>full&&!afterOutage?at-full:0;
                     kind=afterOutage?AFTER_OUTAGE:idle>0?TOP_UP:UNKNOWN;
                 }

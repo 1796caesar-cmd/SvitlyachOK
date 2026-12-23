@@ -24,7 +24,7 @@ final class StationRecharge {
         try{
             JSONObject o=new JSONObject(Store.prefs(c).getString(key(id),"{}"));
             s.threshold=o.optInt("threshold",threshold(c));s.kind=o.optInt("kind");s.outagePercent=o.optInt("outagePercent",-1);
-            s.full=o.optLong("full");s.lastSample=o.optLong("last");s.lastGap=o.optLong("gap");s.charging=o.optLong("charging");
+            s.full=o.optLong("full");s.lastSample=o.optLong("last");s.lastGap=o.optLong("gap");s.charging=o.optLong("charging");s.lastChargeStart=Math.max(s.charging,o.optLong("lastChargeStart"));
             s.lowSince=o.optLong("low");s.idle=o.optLong("idle");s.outageAt=o.optLong("outageAt");s.outageFull=o.optLong("outageFull");
             s.continuous=o.optBoolean("continuous");s.afterOutage=o.optBoolean("afterOutage");s.outageUncertain=o.optBoolean("outageUncertain");s.outageBasis=o.has("outageBasis")?o.optBoolean("outageBasis"):s.outagePercent>=0;s.unverified=o.optBoolean("unverified");s.lossAt=o.optLong("lossAt");s.dataAt=o.optLong("dataAt");s.missing=o.optLong("missing");
             JSONArray rows=o.optJSONArray("cycles");
@@ -46,6 +46,7 @@ final class StationRecharge {
                 if(from>0&&to>from)s.topUps.add(new RechargeCycleMath.Exclusion(from,to));
             }
         }catch(JSONException ignored){}
+        for(RechargeCycleMath.Cycle r:s.cycles)s.lastChargeStart=Math.max(s.lastChargeStart,r.from);
         s.configure(threshold(c));s.configureGap(tolerance(c));return s;
     }
     private static String summary(RechargeCycleMath.State s){
@@ -59,7 +60,7 @@ final class StationRecharge {
             JSONArray excluded=new JSONArray();for(RechargeCycleMath.Exclusion x:s.exclusions)excluded.put(new JSONObject().put("from",x.from).put("to",x.to));
             JSONArray topUps=new JSONArray();for(RechargeCycleMath.Exclusion x:s.topUps)topUps.put(new JSONObject().put("from",x.from).put("to",x.to));
             JSONObject o=new JSONObject().put("threshold",s.threshold).put("kind",s.kind).put("outagePercent",s.outagePercent)
-                .put("full",s.full).put("last",s.lastSample).put("gap",s.lastGap).put("charging",s.charging).put("low",s.lowSince)
+                .put("full",s.full).put("last",s.lastSample).put("gap",s.lastGap).put("charging",s.charging).put("lastChargeStart",s.lastChargeStart).put("low",s.lowSince)
                 .put("idle",s.idle).put("outageAt",s.outageAt).put("outageFull",s.outageFull).put("continuous",s.continuous)
                 .put("afterOutage",s.afterOutage).put("outageUncertain",s.outageUncertain).put("outageBasis",s.outageBasis).put("unverified",s.unverified).put("lossAt",s.lossAt).put("dataAt",s.dataAt).put("missing",s.missing).put("cycles",rows).put("excluded",excluded).put("topUps",topUps);
             SharedPreferences.Editor ed=Store.prefs(c).edit().putString(key(id),o.toString());
@@ -142,6 +143,9 @@ final class StationRecharge {
         }
         if(rows>0){
             RechargeCycleMath.State replay=RechargeHistoryMath.replay(from,now,threshold(c),tolerance(c),signals,old.cycles,old.exclusions,old.topUps);
+            // Keep evidence of an interrupted charge even when no completed
+            // cycle remains. Do not resurrect it across threshold changes.
+            if(old.threshold==replay.threshold&&old.lastChargeStart<from)replay.lastChargeStart=Math.max(replay.lastChargeStart,old.lastChargeStart);
             save(c,id,replay,summary(old));
         }else save(c,id,old,summary(old));
         // Persist the configuration so later launches do not re-import the same period.
