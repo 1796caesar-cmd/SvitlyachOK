@@ -101,6 +101,7 @@ public final class AutonomyReminder extends BroadcastReceiver {
             nm.createNotificationChannel(ch);
         }
         NotificationChannel ch=nm.getNotificationChannel(channel);if(ch==null||ch.getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+        channel=NightMode.delivery(c,nm,channel);if(channel==null)return;
         Intent open=new Intent(c,MainActivity.class).putExtra(OPEN,true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent tap=PendingIntent.getActivity(c,REQUEST+1,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         Notification notice=new Notification.Builder(c,channel).setSmallIcon(R.drawable.ic_notice)
@@ -109,3 +110,4 @@ public final class AutonomyReminder extends BroadcastReceiver {
         try{nm.notify(NOTICE,notice);}catch(RuntimeException ignored){}
     }
 }
+

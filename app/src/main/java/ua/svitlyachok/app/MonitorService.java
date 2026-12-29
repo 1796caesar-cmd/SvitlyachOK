@@ -24,7 +24,8 @@ public class MonitorService extends Service {
     private volatile long lastConfirmedAt;
     // Cached state of the ongoing notification. The watchdog reuses its
     // existing timer; recalculating the estimate never contacts the station.
-    private long shadeForecastMinute=-1;
+    private long shadeForecastMinute=-1,unknownCheckAt=-1;
+    private boolean unknownWasEnabled,unknownWasLive;
     private boolean shadeOutage,shadeAutonomy;
     private Thread worker;
     private final MonitorWatchdog watchdog=new MonitorWatchdog(this);
@@ -159,18 +160,27 @@ public class MonitorService extends Service {
     // No new service, alarm, or polling. During a confirmed outage, refresh
     // the local calculation once per minute (or when Autonomy is toggled).
     synchronized void refreshShadeForecast(){
-        if(stopped||!visibleConnected||!shadeOutage||!Store.prefs(this).getBoolean("monitor_enabled",false))return;
-        boolean enabled=Autonomy.enabled(this);
+        if(stopped)return;
+        boolean enabled=Autonomy.enabled(this),monitor=Store.prefs(this).getBoolean("monitor_enabled",false);
         long minute=System.currentTimeMillis()/60000L;
-        if(enabled==shadeAutonomy&&(!enabled||minute==shadeForecastMinute))return;
-        if(enabled)AutonomyForecast.sync(this);
-        getSystemService(NotificationManager.class).notify(1901,note(true,false));
+        if(visibleConnected&&shadeOutage&&monitor&&(enabled!=shadeAutonomy||(enabled&&minute!=shadeForecastMinute))){
+            if(enabled)AutonomyForecast.sync(this);
+            getSystemService(NotificationManager.class).notify(1901,note(true,false));
+        }
+        // Same watchdog, local calculation only; also check while mains is on.
+        long elapsed=SystemClock.elapsedRealtime();
+        boolean feature=enabled&&monitor;
+        if(unknownCheckAt<0||elapsed-unknownCheckAt>=60_000L||feature!=unknownWasEnabled||visibleConnected!=unknownWasLive){
+            unknownCheckAt=elapsed;unknownWasEnabled=feature;unknownWasLive=visibleConnected;
+            AutonomyForecast.checkUnknown(this);
+        }
     }
     private void publishStatus(String s,boolean live){
         visibleConnected=live;
         StationRecharge.coverage(this,live);
         Store.prefs(this).edit().putString("monitor_status",s).apply();
         AutonomyForecast.sync(this);
+        AutonomyForecast.checkUnknown(this);
         getSystemService(NotificationManager.class).notify(1901,note(live,false));
     }
     private void commitLoss(){
@@ -334,3 +344,4 @@ public class MonitorService extends Service {
         Store.prefs(this).edit().putString("monitor_status","Моніторинг зупинено").apply();super.onDestroy();
     }
 }
+

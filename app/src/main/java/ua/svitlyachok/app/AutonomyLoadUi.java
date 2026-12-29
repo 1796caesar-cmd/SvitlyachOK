@@ -116,24 +116,16 @@ final class AutonomyLoadUi {
         heading.addView(a.text(a.autonomyComparisonExpanded?"⌃":"⌄",24,a.YELLOW,true));comparison.addView(heading);
         a.press(heading,()->{a.autonomyComparisonExpanded=!a.autonomyComparisonExpanded;a.render();});
         if(!a.autonomyComparisonExpanded)return;
-        ArrayList<AutonomyComparison.Segment> segments=new ArrayList<>();
+        ArrayList<AutonomySeriesComparison.Series> options=new ArrayList<>();
         for(Map.Entry<String,ArrayList<Autonomy.Reading>> e:readings.entrySet()){
             ArrayList<AutonomyComparison.Sample> points=new ArrayList<>();
             for(Autonomy.Reading r:e.getValue())points.add(new AutonomyComparison.Sample(r.time,r.percent));
-            List<AutonomyComparison.Change> h=all.getOrDefault(e.getKey(),Collections.emptyList());
-            segments.addAll(AutonomyComparison.segments(e.getKey(),points,h));
+            AutonomySeriesComparison.Series series=new AutonomySeriesComparison.Series(e.getKey(),points,all.getOrDefault(e.getKey(),Collections.emptyList()));
+            if(series.valid())options.add(series);
         }
-        segments.sort(Comparator.comparingLong((AutonomyComparison.Segment s)->s.last().time).reversed());
-        ArrayList<AutonomyComparison.Segment> refs=new ArrayList<>();boolean anySegment=false;
-        for(AutonomyComparison.Segment s:segments)if(s.session.equals(selected)){
-            anySegment=true;if(!AutonomyComparison.matches(s,segments).isEmpty())refs.add(s);
-        }
-        if(refs.isEmpty()){
-            a.add(comparison,a.text(!anySegment?"Потрібні два заміри в межах одного відомого набору пристроїв.":"Поки немає іншої серії з таким самим набором увімкнених пристроїв.",13,a.MUTED,false),7);
-            return;
-        }
+        options.sort(Comparator.comparingLong((AutonomySeriesComparison.Series series)->series.last().time).reversed());
         LinearLayout content=a.vertical();a.add(comparison,content,4);
-        new Compare(a,content,refs,segments).render();
+        new Compare(a,content,options,selected).render();
     }
     private static void editHistorical(MainActivity a,String id,long from,AutonomyComparison.Load saved,boolean assign){
         ArrayList<AutonomyLoadStore.Device> devices=AutonomyLoadStore.profile(a);
@@ -156,71 +148,108 @@ final class AutonomyLoadUi {
             modal.dialog.dismiss();AutonomyForecast.sync(a);a.render();
         });modal.show();
     }
-    private static String caption(MainActivity a,AutonomyComparison.Segment s){return a.date(s.first().time)+" – "+TimelinePanel.fmt(s.last().time,"dd.MM HH:mm");}
+    private static String caption(MainActivity a,AutonomySeriesComparison.Series s){return a.date(s.first().time)+" – "+TimelinePanel.fmt(s.last().time,"dd.MM HH:mm");}
     private static String number(double value){return String.format(new Locale("uk","UA"),"%.1f",value);}
+    private static String seriesLoad(AutonomySeriesComparison.Series s){return s.loadChanged?"Навантаження змінювалося":names(s.load);}
+    private static String seriesRate(AutonomySeriesComparison.Series s){double rate=s.rate();return Double.isFinite(rate)?number(rate)+" %/год":"Розряд не зафіксовано";}
+    private static final String COMPARISON_KEY="autonomy_comparison_selected_series_v2";
+    static void removeSeries(MainActivity a,android.content.SharedPreferences.Editor editor,String id){
+        Set<String> saved=new HashSet<>(Store.prefs(a).getStringSet(COMPARISON_KEY,Collections.emptySet()));
+        if(saved.remove(id))editor.putStringSet(COMPARISON_KEY,saved);
+    }
     private static final class Compare {
-        final MainActivity a;final LinearLayout panel;final List<AutonomyComparison.Segment> refs,all;
-        AutonomyComparison.Segment reference,other;
-        Compare(MainActivity a,LinearLayout panel,List<AutonomyComparison.Segment> refs,List<AutonomyComparison.Segment> all){
-            this.a=a;this.panel=panel;this.refs=refs;this.all=all;reference=refs.get(0);other=AutonomyComparison.matches(reference,all).get(0);
+        private static final String KEY=COMPARISON_KEY;
+        final MainActivity a;final LinearLayout panel;final List<AutonomySeriesComparison.Series> all;final String current;
+        final LinkedHashSet<String> selected=new LinkedHashSet<>();
+        Compare(MainActivity a,LinearLayout panel,List<AutonomySeriesComparison.Series> all,String current){
+            this.a=a;this.panel=panel;this.all=all;this.current=current;
+            Set<String> saved=Store.prefs(a).getStringSet(KEY,Collections.emptySet());
+            for(AutonomySeriesComparison.Series s:all)if(saved.contains(s.id))selected.add(s.id);
+            if(!Store.prefs(a).contains(KEY))for(AutonomySeriesComparison.Series s:all)if(s.id.equals(current)){selected.add(s.id);break;}
         }
         void render(){
             panel.removeAllViews();
-            a.add(panel,a.text("Однаковий набір пристроїв",14,0xff9ee8a5,true),4);
-            a.add(panel,a.text(names(reference.load),13,a.MUTED,false),4);
-            TextView ref=a.text("Поточна серія: "+caption(a,reference),13,a.YELLOW,true);
-            if(refs.size()>1){ref=Autonomy.smallButton(a,"Поточний проміжок: "+caption(a,reference)+" ▾",()->choose(true));ref.setTextSize(13);}
-            a.add(panel,ref,7);
-            List<AutonomyComparison.Segment> matches=AutonomyComparison.matches(reference,all);
-            TextView candidate=Autonomy.smallButton(a,"Порівняти з: "+caption(a,other)+" ▾",()->choose(false));candidate.setTextSize(13);a.add(panel,candidate,5);
-            a.add(panel,a.text("Знайдено відповідних проміжків: "+matches.size(),12,a.MUTED,false),5);
-            a.add(panel,a.text("Заряд батареї, % · час від першого заміру",12,a.MUTED,false),9);
-            a.add(panel,new ComparisonGraph(a,reference,other),5);
-            LinearLayout row=a.horizontal();metrics(row,reference,a.YELLOW,"Вибрана серія");metrics(row,other,0xff75d3ff,"Для порівняння");a.add(panel,row,8);
-            double x=reference.rate(),y=other.rate();
-            if(x>0&&y>0){double delta=(y/x-1)*100;
-                a.add(panel,a.text(Math.abs(delta)<.05?"Однакова розрахункова автономність":(delta>0?"Автономність краща на ":"Автономність менша на ")+number(Math.abs(delta))+"%",14,delta>=0?0xff9ee8a5:0xffff9a9a,true),9);
+            TextView choose=Autonomy.smallButton(a,"Вибрати заміри"+(selected.isEmpty()?"":" · "+selected.size())+"  ▾",this::choose);
+            choose.setEnabled(all.size()>=2);a.add(panel,choose,4);
+            if(all.size()<2){a.add(panel,a.text("Для порівняння потрібні щонайменше дві серії з двома замірами.",13,a.MUTED,false),7);return;}
+            AutonomySeriesComparison.Series reference=reference();
+            Set<String> similar=AutonomySeriesComparison.matchingIds(all,reference);
+            if(similar.size()>1)a.add(panel,a.text("З таким самим набором пристроїв: "+similar.size()+" серій",12,a.MUTED,false),4);
+            List<AutonomySeriesComparison.Series> series=AutonomySeriesComparison.selected(all,selected);
+            if(series.size()<2){a.add(panel,a.text("Виберіть дві або більше серій для порівняння.",13,a.MUTED,false),7);return;}
+            boolean same=true;for(AutonomySeriesComparison.Series item:series)if(!item.matches(series.get(0)))same=false;
+            a.add(panel,a.text(same?"Однаковий набір пристроїв":"Різні або невідомі набори пристроїв",13,same?0xff9ee8a5:a.MUTED,true),7);
+            a.add(panel,a.text("Заряд, % · час від першого заміру",12,a.MUTED,false),7);
+            a.add(panel,new ComparisonGraph(a,series),5);
+            for(int i=0;i<series.size();i++){
+                AutonomySeriesComparison.Series item=series.get(i);int color=ComparisonGraph.color(i);
+                LinearLayout metric=a.vertical();metric.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
+                GradientDrawable bg=new GradientDrawable();bg.setColor(a.DARK);bg.setCornerRadius(a.dp(10));bg.setStroke(a.dp(1),a.EDGE);metric.setBackground(bg);
+                metric.addView(a.text("●  "+caption(a,item),13,color,true));
+                double rate=item.rate();
+                a.add(metric,a.text(seriesRate(item)+(Double.isFinite(rate)?" · від 100% ≈ "+MainActivity.duration(AutonomyMath.remaining(100,rate)):""),15,a.WHITE,true),4);
+                a.add(metric,a.text(item.first().percent+"% → "+item.last().percent+"% · "+MainActivity.shortDuration(item.duration())+" · "+seriesLoad(item),12,a.MUTED,false),3);
+                a.add(panel,metric,5);
             }
-            a.add(panel,a.text("Порівнюються лише фактичні заміри в межах однакового навантаження. Автономність від 100% — розрахункова.",12,a.MUTED,false),8);
         }
-        void metrics(LinearLayout row,AutonomyComparison.Segment s,int color,String label){
-            LinearLayout col=a.vertical();col.setPadding(a.dp(5),0,a.dp(5),0);
-            col.addView(a.text(label,12,color,true));a.add(col,a.text(number(s.rate())+" %/год",18,color,true),4);
-            a.add(col,a.text(s.rate()>0?"Від 100%: "+MainActivity.duration(AutonomyMath.remaining(100,s.rate())):"Розряд не зафіксовано",13,a.WHITE,false),4);
-            a.add(col,a.text(s.first().percent+"% → "+s.last().percent+"% · "+MainActivity.shortDuration(s.duration()),12,a.MUTED,false),4);
-            row.addView(col,new LinearLayout.LayoutParams(0,-2,1));
+        private AutonomySeriesComparison.Series reference(){
+            for(AutonomySeriesComparison.Series s:all)if(s.id.equals(current))return s;
+            for(AutonomySeriesComparison.Series s:all)if(selected.contains(s.id))return s;
+            return null;
         }
-        void choose(boolean first){
-            Autonomy.Modal modal=new Autonomy.Modal(a,first?"Проміжок вибраної серії":"Серії з однаковим навантаженням");
-            List<AutonomyComparison.Segment> options=first?refs:AutonomyComparison.matches(reference,all);
-            for(AutonomyComparison.Segment s:options){
-                TextView choice=a.button(caption(a,s)+"\n"+names(s.load)+" · "+number(s.rate())+" %/год",s==(first?reference:other),()->{
-                    if(first){reference=s;other=AutonomyComparison.matches(reference,all).get(0);}else other=s;
-                    modal.dialog.dismiss();render();
-                });choice.setTextSize(13);modal.add(choice,6);
+        void choose(){
+            Autonomy.Modal modal=new Autonomy.Modal(a,"Вибрати заміри",false);
+            LinkedHashSet<String> draft=new LinkedHashSet<>(selected);
+            TextView count=a.text("Вибрано: "+draft.size(),14,a.YELLOW,true);modal.add(count,8);
+            LinearLayout controls=a.horizontal();
+            ArrayList<Switch> switches=new ArrayList<>();
+            TextView selectAll=Autonomy.smallButton(a,"Усі",()->{for(Switch sw:switches)sw.setChecked(true);});
+            TextView clear=Autonomy.smallButton(a,"Очистити",()->{for(Switch sw:switches)sw.setChecked(false);});
+            LinearLayout.LayoutParams left=new LinearLayout.LayoutParams(0,-2,1);left.rightMargin=a.dp(4);controls.addView(selectAll,left);
+            controls.addView(clear,new LinearLayout.LayoutParams(0,-2,1));modal.add(controls,6);
+            Set<String> same=AutonomySeriesComparison.matchingIds(all,reference());
+            if(same.size()>1)modal.add(Autonomy.smallButton(a,"Обрати з однаковими пристроями · "+same.size(),()->{
+                for(int i=0;i<all.size();i++)switches.get(i).setChecked(same.contains(all.get(i).id));
+            }),5);
+            LinearLayout list=a.vertical();
+            for(AutonomySeriesComparison.Series item:all){
+                Switch sw=toggle(a,caption(a,item)+"\n"+AutonomySeriesEdit.count(item.samples.size())+" · "+seriesLoad(item)+" · "+seriesRate(item),draft.contains(item.id));
+                sw.setTextSize(13);sw.setPadding(a.dp(4),a.dp(7),a.dp(4),a.dp(7));
+                switches.add(sw);a.add(list,sw,3);
+                sw.setOnCheckedChangeListener((v,on)->{if(on)draft.add(item.id);else draft.remove(item.id);count.setText("Вибрано: "+draft.size());});
             }
-            modal.add(a.button("Скасувати",false,modal.dialog::dismiss),10);modal.show();
+            Autonomy.scrollList(a,modal,list,Math.max(110,all.size()*88),same.size()>1?310:250);
+            modal.actions("Порівняти",()->{
+                if(draft.size()<2){modal.error("Виберіть щонайменше дві серії.");return;}
+                selected.clear();selected.addAll(draft);
+                Store.prefs(a).edit().putStringSet(KEY,new HashSet<>(selected)).apply();
+                modal.dialog.dismiss();render();
+            });modal.show();
         }
     }
     private static final class ComparisonGraph extends View {
-        final MainActivity a;final AutonomyComparison.Segment first,second;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        ComparisonGraph(MainActivity a,AutonomyComparison.Segment first,AutonomyComparison.Segment second){super(a);this.a=a;this.first=first;this.second=second;setContentDescription("Графік залишку заряду двох проміжків з однаковим навантаженням");}
-        @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(175));}
+        private static final int[] PALETTE={0xffffd324,0xff75d3ff,0xff8ee99c,0xffff8ba7,0xffffaa62,0xffc5a5ff,0xff43e2ca,0xffff79e6,0xfff5f9ff,0xffaabcff,0xffdaef68,0xfff4a2ca};
+        final MainActivity a;final List<AutonomySeriesComparison.Series> series;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        ComparisonGraph(MainActivity a,List<AutonomySeriesComparison.Series> series){super(a);this.a=a;this.series=new ArrayList<>(series);setContentDescription("Порівняння графіків заряду "+series.size()+" серій");}
+        static int color(int i){return i<PALETTE.length?PALETTE[i]:Color.HSVToColor(new float[]{(i*137.508f)%360,.53f,1f});}
+        @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(210));}
         @Override protected void onDraw(Canvas c){
             float left=a.dp(36),right=getWidth()-a.dp(13),top=a.dp(10),bottom=getHeight()-a.dp(30);
-            if(right<=left)return;long span=Math.max(first.duration(),second.duration());
+            if(right<=left)return;long span=AutonomySeriesComparison.span(series);
             p.setTextSize(a.dp(10));p.setStrokeWidth(a.dp(1));
             for(int value:new int[]{0,25,50,75,100}){float y=AutonomyMath.chargeY(value,top,bottom);p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(value+"%",a.dp(2),y+a.dp(3),p);}
-            drawSeries(c,first,a.YELLOW,left,right,top,bottom,span);drawSeries(c,second,0xff75d3ff,left,right,top,bottom,span);
+            c.save();c.clipRect(left-a.dp(3),top-a.dp(3),right+a.dp(3),bottom+a.dp(3));
+            for(int i=0;i<series.size();i++)drawSeries(c,series.get(i),color(i),left,right,top,bottom,span);
+            c.restore();
             p.setColor(a.MUTED);p.setTextSize(a.dp(10));c.drawText("0 хв",left,getHeight()-a.dp(8),p);
             String middle=MainActivity.shortDuration(span/2),end=MainActivity.shortDuration(span);
             c.drawText(middle,(left+right-p.measureText(middle))/2,getHeight()-a.dp(8),p);c.drawText(end,right-p.measureText(end),getHeight()-a.dp(8),p);
         }
-        private void drawSeries(Canvas c,AutonomyComparison.Segment s,int color,float left,float right,float top,float bottom,long span){
-            float px=0,py=0;
+        private void drawSeries(Canvas c,AutonomySeriesComparison.Series s,int color,float left,float right,float top,float bottom,long span){
+            float px=0,py=0;p.setColor(color);p.setStrokeWidth(a.dp(2));
             for(int i=0;i<s.samples.size();i++){
                 AutonomyComparison.Sample r=s.samples.get(i);float x=left+(right-left)*(r.time-s.first().time)/(float)Math.max(1,span),y=AutonomyMath.chargeY(r.percent,top,bottom);
-                p.setColor(color);p.setStrokeWidth(a.dp(2));if(i>0)c.drawLine(px,py,x,y,p);c.drawCircle(x,y,a.dp(3),p);px=x;py=y;
+                if(i>0)c.drawLine(px,py,x,y,p);c.drawCircle(x,y,a.dp(2),p);px=x;py=y;
             }
         }
     }

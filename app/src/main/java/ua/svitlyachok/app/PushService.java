@@ -38,6 +38,7 @@ final class PushService {
         if(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return false;
         NotificationManager nm=c.getSystemService(NotificationManager.class);if(!nm.areNotificationsEnabled())return false;channels(c);String id=channel(c,type);NotificationChannel ch=nm.getNotificationChannel(id);if(ch==null||ch.getImportance()==NotificationManager.IMPORTANCE_NONE)return false;
         PendingIntent pi=PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        id=NightMode.delivery(c,nm,id);if(id==null)return false;
         Notification.Builder builder=new Notification.Builder(c,id).setSmallIcon(R.drawable.ic_notice).setContentTitle(title).setContentIntent(pi).setAutoCancel(true).setColor(0xffffd324);
         if(body!=null&&!body.isEmpty())builder.setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body));
         try{nm.notify("event/"+UUID.randomUUID().toString(),0,builder.build());}catch(RuntimeException e){return false;}
@@ -45,3 +46,4 @@ final class PushService {
         return true;
     }
 }
+

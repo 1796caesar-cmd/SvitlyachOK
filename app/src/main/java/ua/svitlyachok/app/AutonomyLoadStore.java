@@ -81,6 +81,11 @@ final class AutonomyLoadStore {
         ArrayList<AutonomyComparison.Change> changes=new ArrayList<>();changes.add(new AutonomyComparison.Change(time,load(profile(c))));
         all.put(id,changes);editor.putString(HISTORY,encodeHistory(all));
     }
+    /** Remove only the deleted session's snapshots, atomically with its readings. */
+    static void removeSeries(Context c,SharedPreferences.Editor editor,String id){
+        Map<String,List<AutonomyComparison.Change>> all=history(c);
+        if(all.remove(id)!=null)editor.putString(HISTORY,encodeHistory(all));
+    }
     private static boolean historical(Context c,String id){
         if(id==null||id.isEmpty())return false;
         AutonomySession run=Autonomy.runs(c).get(id);
@@ -104,3 +109,4 @@ final class AutonomyLoadStore {
         all.put(id,updated);Store.prefs(c).edit().putString(HISTORY,encodeHistory(all)).apply();return true;
     }
 }
+

@@ -54,13 +54,16 @@ final class Autonomy {
     static String activeId(android.content.Context c){AutonomySession r=active(runs(c));return r==null?"":r.id;}
     private static void write(MainActivity a,List<Reading> readings,Map<String,AutonomySession> runs){write(a,readings,runs,null,0);}
     private static void write(MainActivity a,List<Reading> readings,Map<String,AutonomySession> runs,String starting,long startTime){
-        JSONArray rows=new JSONArray(),series=new JSONArray();
-        for(Reading r:readings)try{rows.put(new JSONObject().put("id",r.id).put("session",r.session).put("time",r.time).put("percent",r.percent));}catch(JSONException e){throw new IllegalStateException(e);}
-        for(AutonomySession r:runs.values())try{series.put(new JSONObject().put("id",r.id).put("from",r.from).put("to",r.to));}catch(JSONException e){throw new IllegalStateException(e);}
-        SharedPreferences.Editor editor=Store.prefs(a).edit().putString(KEY,rows.toString()).putString(RUNS,series.toString());
+        SharedPreferences.Editor editor=seriesEditor(a,readings,runs);
         if(starting!=null)AutonomyLoadStore.start(a,editor,starting,startTime);
         editor.apply();
         AutonomyForecast.sync(a);
+    }
+    private static SharedPreferences.Editor seriesEditor(MainActivity a,List<Reading> readings,Map<String,AutonomySession> runs){
+        JSONArray rows=new JSONArray(),series=new JSONArray();
+        for(Reading r:readings)try{rows.put(new JSONObject().put("id",r.id).put("session",r.session).put("time",r.time).put("percent",r.percent));}catch(JSONException e){throw new IllegalStateException(e);}
+        for(AutonomySession r:runs.values())try{series.put(new JSONObject().put("id",r.id).put("from",r.from).put("to",r.to));}catch(JSONException e){throw new IllegalStateException(e);}
+        return Store.prefs(a).edit().putString(KEY,rows.toString()).putString(RUNS,series.toString());
     }
     private static LinkedHashMap<String,ArrayList<Reading>> groups(List<Reading> readings,Map<String,AutonomySession> runs){
         HashMap<String,ArrayList<Reading>> byId=new HashMap<>();
@@ -119,8 +122,8 @@ final class Autonomy {
         TextView b=a.button(title,false,action);b.setTextSize(14);b.setMinHeight(a.dp(40));return b;
     }
     static void settings(MainActivity a){
-        LinearLayout card=a.tile(a.body,false);
-        Switch toggle=new Switch(a);toggle.setText("Автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
+        LinearLayout card=a.section("🔋  Автономність",4);
+        Switch toggle=new Switch(a);toggle.setText("Увімкнути автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
         toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on)StationRecharge.interrupt(a);AutonomyReminder.reset(a);AutonomyForecast.sync(a);if(!on&&a.page==4)a.page=0;a.render();});
         if(enabled(a)){a.add(card,smallButton(a,AutonomyForecast.threshold(a)>0?"Попередження про заряд: "+AutonomyForecast.threshold(a)+"%":"Попередження про заряд: вимкнено",()->lowWarning(a)),7);int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);StationRechargeUi.settings(a,card);}
     }
@@ -134,17 +137,24 @@ final class Autonomy {
     /** A local modal using the same raised blue tiles and yellow action as the main screen. */
     static final class Modal {
         final MainActivity a;final Dialog dialog;final LinearLayout panel;final TextView error;
-        Modal(MainActivity a,String title){
+        Modal(MainActivity a,String title){this(a,title,true);}
+        Modal(MainActivity a,String title,boolean scrollPanel){
             this.a=a;
             dialog=new Dialog(a);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             panel=a.vertical();panel.setPadding(a.dp(16),a.dp(17),a.dp(16),a.dp(14));
             a.raised(panel,false,false);panel.setFocusableInTouchMode(true);
             panel.addView(a.text(title,20,a.WHITE,true));
             error=a.text("",13,0xffff9a9a,false);error.setVisibility(View.GONE);
-            ScrollView scroll=new ScrollView(a);
-            scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
-            scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
-            dialog.setContentView(scroll);dialog.setCanceledOnTouchOutside(true);
+            if(scrollPanel){
+                ScrollView scroll=new ScrollView(a);
+                scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.setClipToPadding(false);
+                scroll.addView(panel,new ScrollView.LayoutParams(-1,-2));
+                dialog.setContentView(scroll);
+            }else{
+                // A list dialog has exactly one scrolling view; its header and footer stay fixed.
+                panel.setClipChildren(true);panel.setClipToPadding(true);dialog.setContentView(panel);
+            }
+            dialog.setCanceledOnTouchOutside(true);
         }
         void add(View view,int top){a.add(panel,view,top);}
         void error(String text){error.setText(text);error.setVisibility(View.VISIBLE);error.announceForAccessibility(text);}
@@ -229,14 +239,78 @@ final class Autonomy {
         modal.actions("Зберегти",()->{try{String s=field.getText().toString().trim();int wh=s.isEmpty()?0:Integer.parseInt(s);if(wh<0||wh>10000000)throw new IllegalArgumentException();Store.prefs(a).edit().putInt(CAP,wh).apply();modal.dialog.dismiss();a.render();}catch(IllegalArgumentException e){modal.error("Введіть коректну ємність");}});
         modal.show();
     }
-    private static void chooseSeries(MainActivity a,List<String> keys,String selected,Map<String,ArrayList<Reading>> all,Map<String,AutonomySession> runs){
-        Modal modal=new Modal(a,"Історія серій замірів");LinearLayout list=a.vertical();
-        for(String id:keys){TextView choice=a.button(label(a,id,all.get(id),runs),id.equals(selected),()->{a.autonomySession=id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;modal.dialog.dismiss();a.render();});choice.setTextSize(14);a.add(list,choice,7);}
-        ScrollView scroll=new ScrollView(a);scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(false);scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
-        // Keep the cancel button visible when many series are stored.
-        int height=Math.min(a.dp(300),a.dp(76)*Math.max(1,keys.size()));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,height);lp.topMargin=a.dp(4);modal.panel.addView(scroll,lp);
-        modal.add(a.button("Скасувати",false,modal.dialog::dismiss),12);modal.show();
+    /** Bounded, clipped list, not a ScrollView nested inside another ScrollView. */
+    static ScrollView scrollList(MainActivity a,Modal modal,LinearLayout list,int estimatedHeightDp,int reservedDp){
+        android.graphics.Rect screen=new android.graphics.Rect();
+        a.getWindow().getDecorView().getWindowVisibleDisplayFrame(screen);
+        int available=screen.height()>0?screen.height():a.getResources().getDisplayMetrics().heightPixels;
+        int limit=Math.max(a.dp(70),Math.min(a.dp(410),available-a.dp(reservedDp)));
+        ScrollView scroll=new ScrollView(a);
+        scroll.setFillViewport(false);scroll.setVerticalScrollBarEnabled(true);
+        scroll.setClipChildren(true);scroll.setClipToPadding(true);
+        list.setClipChildren(true);list.setClipToPadding(true);
+        scroll.addView(list,new ScrollView.LayoutParams(-1,-2));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Math.min(limit,a.dp(estimatedHeightDp)));
+        lp.topMargin=a.dp(5);modal.panel.addView(scroll,lp);return scroll;
+    }
+    private static void chooseSeries(MainActivity a){chooseSeries(a,0);}
+    private static void chooseSeries(MainActivity a,int scrollY){
+        LinkedHashMap<String,AutonomySession> runs=runs(a);
+        LinkedHashMap<String,ArrayList<Reading>> all=groups(read(a),runs);
+        if(all.isEmpty())return;
+        String selected=AutonomySeriesEdit.selection(a.autonomySession,activeId(a),all.keySet());
+        Modal modal=new Modal(a,"Історія моніторингів",false);
+        LinearLayout list=a.vertical();
+        for(String id:all.keySet()){
+            ArrayList<Reading> readings=all.get(id);
+            LinearLayout row=a.horizontal();
+            TextView choice=a.button(label(a,id,readings,runs)+"\n"+AutonomySeriesEdit.count(readings.size()),id.equals(selected),()->{
+                a.autonomySession=id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;modal.dialog.dismiss();a.render();
+            });
+            choice.setTextSize(13);choice.setMinHeight(a.dp(72));choice.setPadding(a.dp(6),a.dp(8),a.dp(6),a.dp(8));
+            LinearLayout.LayoutParams main=new LinearLayout.LayoutParams(0,-2,1);main.rightMargin=a.dp(5);row.addView(choice,main);
+            TextView remove=a.button("Видалити",false,()->confirmDeleteSeries(a,id,modal,list.getParent() instanceof ScrollView?((ScrollView)list.getParent()).getScrollY():0));
+            remove.setTextSize(11);remove.setTextColor(0xffff9a9a);remove.setMinHeight(a.dp(48));remove.setPadding(a.dp(3),a.dp(8),a.dp(3),a.dp(8));
+            remove.setContentDescription("Видалити моніторинг "+label(a,id,readings,runs));
+            row.addView(remove,new LinearLayout.LayoutParams(a.dp(68),-2));
+            a.add(list,row,7);
+        }
+        ScrollView scroll=scrollList(a,modal,list,Math.max(84,all.size()*84),175);
+        modal.add(a.button("Скасувати",false,modal.dialog::dismiss),10);modal.show();
+        if(scrollY>0)scroll.post(()->scroll.scrollTo(0,scrollY));
+    }
+    private static void confirmDeleteSeries(MainActivity a,String id,Modal picker,int scrollY){
+        LinkedHashMap<String,AutonomySession> runs=runs(a);
+        ArrayList<Reading> rows=groups(read(a),runs).get(id);
+        if(rows==null)return;
+        AutonomySession run=runs.get(id);
+        Modal confirm=new Modal(a,"Видалити моніторинг?");
+        confirm.add(a.text(label(a,id,rows,runs)+"\n"+AutonomySeriesEdit.count(rows.size()),16,a.WHITE,true),9);
+        confirm.add(a.text((run!=null&&run.active()?"Поточний моніторинг буде зупинено, а нагадування скасовано. ":"")
+            +"Усі заміри й прив’язані до цієї серії дані пристроїв буде видалено. Дію не можна скасувати.",14,a.MUTED,false),8);
+        confirm.actions("Видалити",()->{
+            boolean wasActive=false;
+            synchronized(AutonomyForecast.class){
+                ArrayList<Reading> readings=read(a);
+                LinkedHashMap<String,AutonomySession> current=runs(a);
+                AutonomySession target=current.get(id);
+                wasActive=target!=null&&target.active();
+                int previous=readings.size();
+                if(AutonomySeriesEdit.delete(id,readings,r->r.session,current)){
+                    SharedPreferences.Editor editor=seriesEditor(a,readings,current);
+                    AutonomyLoadStore.removeSeries(a,editor,id);
+                    AutonomyLoadUi.removeSeries(a,editor,id);
+                    editor.apply();
+                    if(readings.size()!=previous)AutonomyForecast.seriesDeleted(a);else AutonomyForecast.sync(a);
+                }
+                a.autonomySession=AutonomySeriesEdit.selection(a.autonomySession,activeId(a),groups(readings,current).keySet());
+            }
+            if(wasActive)AutonomyReminder.reset(a);
+            a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;
+            confirm.dialog.dismiss();picker.dialog.dismiss();a.render();
+            // Keep the refreshed picker available for managing more old series.
+            chooseSeries(a,scrollY);
+        });confirm.show();
     }
     private static void delete(MainActivity a,Reading r){
         Modal modal=new Modal(a,"Видалити замір?");
@@ -318,9 +392,8 @@ final class Autonomy {
             return;
         }
         if(!all.containsKey(a.autonomySession))a.autonomySession=running!=null?running.id:all.keySet().iterator().next();
-        ArrayList<String> keys=new ArrayList<>(all.keySet());
         String selected=a.autonomySession;ArrayList<Reading> readings=all.get(selected);AutonomySession series=runs.get(selected);
-        TextView choose=a.button(label(a,selected,readings,runs)+"  ▾",false,()->chooseSeries(a,keys,selected,all,runs));choose.setTextSize(13);
+        TextView choose=a.button(label(a,selected,readings,runs)+" · "+AutonomySeriesEdit.count(readings.size())+"  ▾",false,()->chooseSeries(a));choose.setTextSize(13);
         a.add(a.body,a.text("Серія замірів",15,a.WHITE,true),12);a.add(a.body,choose,5);
         if(running!=null&&!selected.equals(running.id))a.add(a.body,smallButton(a,"Показати поточну серію",()->{a.autonomySession=running.id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.render();}),5);
         long lastDay=series!=null?series.to:readings.isEmpty()?0:readings.get(readings.size()-1).time;
