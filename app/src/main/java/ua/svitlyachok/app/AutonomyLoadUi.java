@@ -82,7 +82,8 @@ final class AutonomyLoadUi {
         AutonomySession run=runs.get(selected);
         long end=run!=null&&!run.active()?run.to:Long.MAX_VALUE;
         ArrayList<AutonomyComparison.Change> visible=new ArrayList<>();for(AutonomyComparison.Change c:changes)if(c.at<=end)visible.add(c);
-        LinearLayout card=a.tile(a.body,false);card.addView(a.text("Навантаження серії",18,a.WHITE,true));
+        LinearLayout card=Autonomy.panel(a,"Навантаження вибраної серії",visible.isEmpty()?"Не зазначено":names(visible.get(visible.size()-1).load),a.autonomySeriesLoadExpanded,()->{a.autonomySeriesLoadExpanded=!a.autonomySeriesLoadExpanded;a.render();});
+        if(card!=null){
         boolean historical=run==null||!run.active();
         boolean multi=visible.size()>1;
         for(int i=0;i<visible.size();i++){
@@ -110,6 +111,7 @@ final class AutonomyLoadUi {
                 AutonomyComparison.Change saved=visible.get(0);
                 a.add(card,Autonomy.smallButton(a,"Редагувати пристрої серії  ✎",()->editHistorical(a,selected,saved.at,saved.load,false)),7);
             }
+        }
         }
         LinearLayout comparison=a.tile(a.body,false),heading=a.horizontal();
         heading.addView(a.text("Порівняння автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
@@ -182,7 +184,7 @@ final class AutonomyLoadUi {
             a.add(panel,a.text("Заряд, % · час від першого заміру",12,a.MUTED,false),7);
             a.add(panel,new ComparisonGraph(a,series),5);
             for(int i=0;i<series.size();i++){
-                AutonomySeriesComparison.Series item=series.get(i);int color=ComparisonGraph.color(i);
+                AutonomySeriesComparison.Series item=series.get(i);int color=ComparisonGraph.color(a,i);
                 LinearLayout metric=a.vertical();metric.setPadding(a.dp(8),a.dp(8),a.dp(8),a.dp(8));
                 GradientDrawable bg=new GradientDrawable();bg.setColor(a.DARK);bg.setCornerRadius(a.dp(10));bg.setStroke(a.dp(1),a.EDGE);metric.setBackground(bg);
                 metric.addView(a.text("●  "+caption(a,item),13,color,true));
@@ -231,7 +233,7 @@ final class AutonomyLoadUi {
         private static final int[] PALETTE={0xffffd324,0xff75d3ff,0xff8ee99c,0xffff8ba7,0xffffaa62,0xffc5a5ff,0xff43e2ca,0xffff79e6,0xfff5f9ff,0xffaabcff,0xffdaef68,0xfff4a2ca};
         final MainActivity a;final List<AutonomySeriesComparison.Series> series;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         ComparisonGraph(MainActivity a,List<AutonomySeriesComparison.Series> series){super(a);this.a=a;this.series=new ArrayList<>(series);setContentDescription("Порівняння графіків заряду "+series.size()+" серій");}
-        static int color(int i){return i<PALETTE.length?PALETTE[i]:Color.HSVToColor(new float[]{(i*137.508f)%360,.53f,1f});}
+        static int color(MainActivity a,int i){return a.seriesColor(i,i<PALETTE.length?PALETTE[i]:Color.HSVToColor(new float[]{(i*137.508f)%360,.53f,1f}));}
         @Override protected void onMeasure(int w,int h){setMeasuredDimension(MeasureSpec.getSize(w),a.dp(210));}
         @Override protected void onDraw(Canvas c){
             float left=a.dp(36),right=getWidth()-a.dp(13),top=a.dp(10),bottom=getHeight()-a.dp(30);
@@ -239,7 +241,7 @@ final class AutonomyLoadUi {
             p.setTextSize(a.dp(10));p.setStrokeWidth(a.dp(1));
             for(int value:new int[]{0,25,50,75,100}){float y=AutonomyMath.chargeY(value,top,bottom);p.setColor(a.EDGE);c.drawLine(left,y,right,y,p);p.setColor(a.MUTED);c.drawText(value+"%",a.dp(2),y+a.dp(3),p);}
             c.save();c.clipRect(left-a.dp(3),top-a.dp(3),right+a.dp(3),bottom+a.dp(3));
-            for(int i=0;i<series.size();i++)drawSeries(c,series.get(i),color(i),left,right,top,bottom,span);
+            for(int i=0;i<series.size();i++)drawSeries(c,series.get(i),color(a,i),left,right,top,bottom,span);
             c.restore();
             p.setColor(a.MUTED);p.setTextSize(a.dp(10));c.drawText("0 хв",left,getHeight()-a.dp(8),p);
             String middle=MainActivity.shortDuration(span/2),end=MainActivity.shortDuration(span);

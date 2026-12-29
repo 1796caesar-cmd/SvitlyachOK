@@ -36,6 +36,7 @@ final class OutageSchedule {
     private String renderedDay="";
     private boolean renderedTomorrow;
     private int dayOffset=0;
+    private int renderedMinute=-1;
     private long selectedDate(){return TimelinePanel.plus(TimelinePanel.dayStart(System.currentTimeMillis()),dayOffset);}
     static long tomorrow(long now){return TimelinePanel.plus(TimelinePanel.dayStart(now),1);}
     // A valid empty list means a published day with no planned outages, not missing data.
@@ -97,15 +98,18 @@ final class OutageSchedule {
     }
     private void display(List<Window> list){
         label.setVisibility(View.GONE);windows.removeAllViews();windows.setVisibility(View.VISIBLE);
+        Calendar now=TimelinePanel.cal(System.currentTimeMillis());int minute=now.get(Calendar.HOUR_OF_DAY)*60+now.get(Calendar.MINUTE);
+        renderedMinute=minute;
         if(list.isEmpty())a.addWeighted(windows,centered("Відключень не заплановано",18,a.WHITE,true),5,1f);
         boolean dense=list.size()>7;
         boolean roomy=list.size()<=3;
         LinearLayout pair=null;
         for(int i=0;i<list.size();i++){
-            Window w=list.get(i);
-            LinearLayout row=a.horizontal();if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
+            Window w=list.get(i);boolean current=dayOffset==0&&w.from<=minute&&minute<w.to;boolean past=dayOffset==0&&minute>=w.to;
+            LinearLayout row=a.horizontal();if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}if(current){android.graphics.drawable.GradientDrawable highlight=a.gradient(false,true);highlight.setStroke(a.dp(2),a.YELLOW);row.setBackground(highlight);row.setContentDescription("Поточний інтервал за графіком "+clock(w.from)+" – "+clock(w.to));}else if(past)row.setAlpha(.62f);
+            row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
             int timeSize=dense?14:a.isGlass()?18:roomy?25:22;
-            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
+            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
             TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:roomy?17:15,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
             if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
             else a.addWeighted(windows,row,roomy?7:4,1f);
@@ -158,16 +162,16 @@ final class OutageSchedule {
 
     void showHome(LinearLayout parent){
         detach();if(!p.getBoolean("show_outage_schedule",true))return;
-        shownGroup=p.getString("outage_group","");long now=System.currentTimeMillis();String today=day(now);if(!today.equals(renderedDay))dayOffset=0;renderedDay=today;renderedTomorrow=tomorrowAvailable(shownGroup,now);
+        shownGroup=p.getString("outage_group","");long now=System.currentTimeMillis();String today=day(now);if(!today.equals(renderedDay))dayOffset=0;renderedDay=today;renderedTomorrow=tomorrowAvailable(shownGroup,now);if(!renderedTomorrow)dayOffset=0;
         LinearLayout card=a.compactTile(parent,false,9,11,1.45f);LinearLayout header=a.horizontal();TextView heading=a.text("Графік відключень",19,a.WHITE,true);header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));LinearLayout refreshButton=a.horizontal();refreshButton.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.setMinimumHeight(a.dp(44));refreshButton.setPadding(a.dp(5),0,a.dp(3),0);
         refreshIcon=a.text("⟳",27,a.YELLOW,true);a.center(refreshIcon);refreshButton.addView(refreshIcon,new LinearLayout.LayoutParams(a.dp(34),a.dp(36)));
         meta=a.text("—",13,a.MUTED,false);meta.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);refreshButton.addView(meta);header.addView(refreshButton);refreshTarget=refreshButton;
         a.press(refreshButton,()->refresh(true));showRefreshTime("—","Графік ще не завантажено");updateRefreshAnimation();card.addView(header);
-        LinearLayout choices=a.horizontal();for(int i=0;i<2;i++){final int offset=i;TextView b=a.button((i==0?"Сьогодні":"Завтра")+(dayOffset==i&&valid(shownGroup)?" · "+shownGroup:""),dayOffset==i,()->{dayOffset=offset;a.render();});b.setMinHeight(a.dp(32));b.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));b.setTextSize(13);b.setSingleLine(true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);choices.addView(b,lp);}a.add(card,choices,3);
+        LinearLayout choices=a.horizontal();for(int i=0;i<2;i++){if(i==1&&!renderedTomorrow)continue;final int offset=i;TextView b=a.button((i==0?"Сьогодні":"Завтра")+(dayOffset==i&&valid(shownGroup)?" · "+shownGroup:""),dayOffset==i,()->{dayOffset=offset;a.render();});b.setMinHeight(a.dp(32));b.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));b.setTextSize(13);b.setSingleLine(true);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);choices.addView(b,lp);}a.add(card,choices,3);
         if(!valid(shownGroup)){a.addWeighted(card,centered("Оберіть підчергу в налаштуваннях",16,a.MUTED,false),6,1f);return;}
         label=centered("Завантаження графіка…",15,a.YELLOW,true);a.addWeighted(card,label,5,1f);windows=a.vertical();windows.setVisibility(View.GONE);a.addWeighted(card,windows,3,1f);refresh(false);
     }
-    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(renderedTomorrow!=tomorrowAvailable(shownGroup,now)){a.render();return;}long interval=ScheduleJob.interval(a)*60000L;if(now-p.getLong("outage_cache_fetched",0L)>=interval||!cacheValid(p.getString("outage_group","")))refresh(false);}
+    void tick(){long now=System.currentTimeMillis();if(now<nextTick)return;nextTick=now+30_000L;if(label==null)return;if(!day(now).equals(renderedDay)){dayOffset=0;a.render();return;}if(renderedTomorrow!=tomorrowAvailable(shownGroup,now)){a.render();return;}Calendar local=TimelinePanel.cal(now);int minute=local.get(Calendar.HOUR_OF_DAY)*60+local.get(Calendar.MINUTE);if(dayOffset==0&&renderedMinute!=minute&&windows!=null&&windows.getVisibility()==View.VISIBLE)renderCache();long interval=ScheduleJob.interval(a)*60000L;if(now-p.getLong("outage_cache_fetched",0L)>=interval||!cacheValid(p.getString("outage_group","")))refresh(false);}
     private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;String raw=p.getString("outage_cache_json","");return trusted(raw)&&hasCurrentDay(raw,group,System.currentTimeMillis());}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;

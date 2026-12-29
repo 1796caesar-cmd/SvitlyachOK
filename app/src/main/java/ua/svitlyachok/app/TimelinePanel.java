@@ -65,16 +65,51 @@ final class TimelinePanel {
         if(m==0)return "менше 1 хв";
         return m<60?m+" хв":(m/60)+" год"+(m%60==0?"":" "+(m%60)+" хв");
     }
-    static void show(MainActivity a){long now=System.currentTimeMillis(),today=dayStart(now);LinearLayout selector=a.horizontal();String[] labels={"День","Тиждень","Місяць"};for(int i=0;i<3;i++){final int j=i;TextView b=a.button(labels[i],a.period==i,()->{a.period=j;a.statOffset=0;a.timelineZoom.reset();a.render();});LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);selector.addView(b,lp);}a.add(a.body,selector,7);
-        Calendar c=cal(today);if(a.period==0)c.add(Calendar.DATE,a.statOffset);else if(a.period==1){c.add(Calendar.DATE,-(c.get(Calendar.DAY_OF_WEEK)+5)%7);c.add(Calendar.DATE,a.statOffset*7);}else{c.set(Calendar.DAY_OF_MONTH,1);c.add(Calendar.MONTH,a.statOffset);}long first=c.getTimeInMillis();int count=a.period==0?1:a.period==1?7:c.getActualMaximum(Calendar.DAY_OF_MONTH);long last=plus(first,count-1);
-        LinearLayout nav=a.horizontal();nav.addView(a.button("‹",false,()->{a.statOffset--;a.timelineZoom.reset();a.render();}),new LinearLayout.LayoutParams(a.dp(48),-2));TextView title=a.text(a.period==0?fmt(first,"dd MMMM yyyy"):fmt(first,"dd.MM")+" – "+fmt(last,"dd.MM.yyyy"),16,a.WHITE,true);a.center(title);nav.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView next=a.button("›",false,()->{if(a.statOffset<0){a.statOffset++;a.timelineZoom.reset();a.render();}});next.setEnabled(a.statOffset<0);next.setAlpha(a.statOffset<0?1f:.4f);nav.addView(next,new LinearLayout.LayoutParams(a.dp(48),-2));a.add(a.body,nav,8);
-        if(a.statisticsCategory==1){VoltageGraph.show(a,first,plus(first,count),now);return;}
-        if(a.statisticsCategory==2){PowerStats.show(a,first,plus(first,count),now);return;}
+    static void show(MainActivity a){
+        long now=System.currentTimeMillis(),today=dayStart(now);
+        HistoryPeriod.Range range=HistoryPeriod.range(now,a.period,a.statOffset);
+        long first=range.from,last=range.to;
+        int count=a.period==0?1:a.period==1?7:cal(first).getActualMaximum(Calendar.DAY_OF_MONTH);
+        a.periodNav(range,a.period,a.statOffset,()->{a.statOffset--;a.resetZoom();a.render();},()->{if(a.statOffset<0){a.statOffset++;a.resetZoom();a.render();}});
+        LinearLayout light=summary(a,"☀  Світло",0);
+        lightSummary(a,light,first,last,now);
+        if(a.statsExpanded[0])showLight(a,first,count,now,today);
+        LinearLayout voltage=summary(a,"⚡  Напруга",1);
+        VoltageGraph.summary(a,voltage,first,last,now);
+        if(a.statsExpanded[1])VoltageGraph.show(a,first,last,now);
+        LinearLayout power=summary(a,"🔌  Споживання",2);
+        PowerStats.summary(a,power,first,last,now);
+        if(a.statsExpanded[2])PowerStats.show(a,first,last,now);
+    }
+    private static LinearLayout summary(MainActivity a,String title,int index){
+        LinearLayout tile=a.tile(a.body,false),header=a.horizontal();
+        header.addView(a.text(title,20,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(a.text(a.statsExpanded[index]?"⌃":"⌄",24,a.YELLOW,true));tile.addView(header);
+        a.press(tile,()->{a.statsExpanded[index]=!a.statsExpanded[index];a.render();});return tile;
+    }
+    static void summaryValue(MainActivity a,LinearLayout parent,String label,String value,int color){
+        LinearLayout row=a.horizontal();TextView title=a.text(label,14,a.MUTED,false);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        TextView v=a.text(value,17,color,true);v.setGravity(Gravity.END);row.addView(v,new LinearLayout.LayoutParams(-2,-2));a.add(parent,row,5);
+    }
+    private static void lightSummary(MainActivity a,LinearLayout card,long first,long last,long now){
+        ArrayList<Store.Event> events=Store.events(a);Set<String> manual=ManualOutages.marked(a);
+        Map<String,VoltageOutagePolicy.Evidence> voltage=VoltageOutages.classify(a,events,manual);
+        ArrayList<Segment> ss=ManualOutages.overlay(statisticsSegments(events,marks(a),first,last,now),ManualOutages.intervals(events,manual,voltage,now));
+        long on=0,off=0,unknown=0,voltageMs=0,manualMs=0;
+        for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==ManualOutages.COLOR){on+=len;manualMs+=len;}else if(seg.color==VoltageOutages.COLOR)voltageMs+=len;else if(seg.color==OFF)off+=len;else if(seg.color==UNKNOWN)unknown+=len;}
+        boolean known=on+off+voltageMs>0;
+        summaryValue(a,card,"Світло було",known?outageDuration(on):"—",a.YELLOW);
+        summaryValue(a,card,"Світла не було",known?outageDuration(off):"—",a.WHITE);
+        summaryValue(a,card,"Відключень",known?String.valueOf(ManualOutages.count(events,manual,voltage,first,Math.min(last,now))):"—",a.YELLOW);
+        if(manualMs>0||voltageMs>0)a.add(card,a.text("Окремо · ручні: "+outageDuration(manualMs)+" · через напругу: "+outageDuration(voltageMs),12,a.MUTED,false),5);
+        if(unknown>0)a.add(card,a.text("Без підтверджених даних: "+outageDuration(unknown),12,a.MUTED,false),4);
+    }
+    private static void showLight(MainActivity a,long first,int count,long now,long today){
         ArrayList<Store.Event> events=Store.events(a);ArrayList<Mark> marks=marks(a);Set<String> manual=ManualOutages.marked(a);Map<String,VoltageOutagePolicy.Evidence> voltage=VoltageOutages.classify(a,events,manual);Set<String> dismissed=VoltageOutages.ignored(a);ArrayList<ManualOutages.Interval> intervals=ManualOutages.intervals(events,manual,voltage,now);LinearLayout card=a.tile(a.body,false);a.add(card,a.text("Фактичне електропостачання",18,a.WHITE,true),0);a.add(card,a.text("Жовтий — є світло · темний — немає світла\nСвітло-сірий — майб. час\nФіолетовий — ручне відключення\nПомаранчевий — відключення через напругу",12,a.MUTED,false),5);
         a.add(card,a.text("Два пальці — масштаб · подвійний дотик — скинути",12,a.MUTED,false),4);
         ArrayList<Bar> bars=new ArrayList<>();
         long on=0,off=0,unknown=0,longest=0,manualMs=0,voltageMs=0;int outages=0;ArrayList<Segment> daily=null;
-        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=ManualOutages.overlay(statisticsSegments(events,marks,day,end,now),intervals);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==ManualOutages.COLOR){on+=len;manualMs+=len;}else if(seg.color==VoltageOutages.COLOR){voltageMs+=len;}else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}outages+=ManualOutages.count(events,manual,voltage,day,Math.min(end,now));TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+outageDuration(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);Bar planBar=new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0,bars);bars.add(planBar);a.add(card,planBar,2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,ss,day,end,now,a.period==0,bars);bars.add(bar);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.timelineZoom.reset();a.render();});}else daily=ss;}
+        for(int i=count-1;i>=0;i--){long day=plus(first,i);if(day>today)continue;long end=plus(day,1);ArrayList<Segment> ss=ManualOutages.overlay(statisticsSegments(events,marks,day,end,now),intervals);long lost=0;for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==ManualOutages.COLOR){on+=len;manualMs+=len;}else if(seg.color==VoltageOutages.COLOR){voltageMs+=len;}else if(seg.color==OFF){off+=len;lost+=len;longest=Math.max(longest,len);}else if(seg.color==UNKNOWN)unknown+=len;}outages+=ManualOutages.count(events,manual,voltage,day,Math.min(end,now));TextView label=a.text(fmt(day,"dd MMMM")+"   ·   без світла: "+outageDuration(lost),14,a.WHITE,true);a.add(card,label,10);String group=Store.prefs(a).getString("outage_group","");List<OutageSchedule.Window> plan=PlanArchive.read(a,group,day);a.add(card,a.text("За графіком"+(OutageSchedule.valid(group)?" · "+group:"")+(plan==null?" · немає даних":""),12,a.MUTED,false),3);Bar planBar=new Bar(a,PlanArchive.segments(plan,day,end),day,end,-1,a.period==0,bars);bars.add(planBar);a.add(card,planBar,2);a.add(card,a.text("Фактично",12,a.MUTED,false),3);Bar bar=new Bar(a,ss,day,end,now,a.period==0,bars);bars.add(bar);a.add(card,bar,3);if(a.period!=0){final long target=day;a.press(bar,()->{Calendar x=cal(today),y=cal(target);int diff=0;while(x.getTimeInMillis()>y.getTimeInMillis()){x.add(Calendar.DATE,-1);diff--;}a.period=0;a.statOffset=diff;a.resetZoom();a.render();});}else daily=ss;}
         LinearLayout totals=a.tile(a.body,false);totals.addView(a.text("Світло було: "+outageDuration(on),19,a.YELLOW,true));a.add(totals,a.text("Світла не було: "+outageDuration(off),19,a.WHITE,true),7);a.add(totals,a.text("Відключень за подіями: "+outages,13,a.MUTED,false),6);
         if(manualMs>0)a.add(totals,a.text("Ручні відключення: "+outageDuration(manualMs)+" (не враховано як відключення світла)",12,ManualOutages.COLOR,false),4);
         if(voltageMs>0)a.add(totals,a.text("Через напругу: "+outageDuration(voltageMs)+" (окремо від відключень світла)",12,VoltageOutages.COLOR,false),4);

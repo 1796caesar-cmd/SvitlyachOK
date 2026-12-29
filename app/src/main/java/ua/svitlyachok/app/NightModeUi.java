@@ -47,7 +47,7 @@ final class NightModeUi {
         p.setFormatter(n->String.format(Locale.ROOT,"%02d",n));p.setWrapSelectorWheel(true);p.setValue(selected);
         p.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);p.setContentDescription(description);
         GradientDrawable field=new GradientDrawable();field.setColor(a.DARK);field.setCornerRadius(a.dp(12));field.setStroke(a.dp(1),a.EDGE);
-        GradientDrawable band=new GradientDrawable();band.setColor(a.isGlass()?0xff42536e:0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
+        GradientDrawable band=new GradientDrawable();band.setColor(a.isLight()?0xffdbe5f0:a.isGraphite()?0xff394551:a.isGlass()?0xff42536e:0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
         LayerDrawable background=new LayerDrawable(new Drawable[]{field,band});background.setLayerInset(1,a.dp(4),0,a.dp(4),0);
         background.setLayerHeight(1,a.dp(38));background.setLayerGravity(1,Gravity.FILL_HORIZONTAL|Gravity.CENTER_VERTICAL);p.setBackground(background);
         if(Build.VERSION.SDK_INT>=29){p.setTextColor(a.YELLOW);p.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,24,a.getResources().getDisplayMetrics()));p.setSelectionDividerHeight(0);}

@@ -37,6 +37,24 @@ final class VoltageGraph {
         final Sockets.Device device;final ArrayList<VoltageSamples.Point> points;final List<TimelinePanel.Segment> power;final int low,high,color;
         Series(Sockets.Device d,ArrayList<VoltageSamples.Point> p,List<TimelinePanel.Segment> coverage,int lo,int hi,int c){device=d;points=p;power=coverage;low=lo;high=hi;color=c;}
     }
+    static void summary(MainActivity a,LinearLayout card,long first,long last,long now){
+        List<Sockets.Device> devices=Sockets.all(a);
+        if(devices.isEmpty()){a.add(card,a.text("Підключіть розетку",13,a.MUTED,false),5);return;}
+        ArrayList<Voltage.Event> events=Voltage.events(a);
+        for(Sockets.Device d:devices){
+            ArrayList<VoltageSamples.Point> points=VoltageSamples.read(a,d.id,first,Math.min(last,now),1);
+            a.add(card,a.text(d.name,14,a.WHITE,true),8);
+            double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,sum=0;long count=0;
+            for(VoltageSamples.Point point:points){min=Math.min(min,point.lo);max=Math.max(max,point.hi);sum+=point.total;count+=point.count;}
+            if(count==0)a.add(card,a.text("Немає вимірювань",13,a.MUTED,false),3);
+            else{
+                LinearLayout values=a.horizontal();String[] labels={"Мін.","Середня","Макс."};double[] volts={min,sum/count,max};
+                for(int i=0;i<3;i++){LinearLayout cell=a.vertical();a.add(cell,a.text(labels[i],12,a.MUTED,false),0);double v=volts[i];TextView value=a.text(Voltage.format(v),16,v<Voltage.low(a,d.id)||v>Voltage.high(a,d.id)?a.red():a.green(),true);value.setSingleLine(true);value.setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);a.add(cell,value,2);values.addView(cell,new LinearLayout.LayoutParams(0,-2,1));}a.add(card,values,4);
+            }
+            int warnings=0;for(Voltage.Event e:events)if(e.id.equals(d.id)&&e.zone!=0&&e.time>=first&&e.time<Math.min(last,now))warnings++;
+            a.add(card,a.text("Виходів за пороги: "+warnings,12,warnings>0?a.red():a.MUTED,false),4);
+        }
+    }
     static void show(MainActivity a,long first,long last,long now){
         int bucket=a.period==0?1:a.period==1?10:30;
         ArrayList<TimelinePanel.Segment> power=TimelinePanel.segments(Store.events(a),Collections.emptyList(),first,last,now);
@@ -46,7 +64,7 @@ final class VoltageGraph {
         for(Sockets.Device d:Sockets.all(a)){
             List<TimelinePanel.Segment> coverage=d.id.equals(Sockets.primary(a))?power:Collections.emptyList();
             ArrayList<VoltageSamples.Point> points=aggregate(VoltageSamples.read(a,d.id,first,Math.min(last,now),1),bucket,coverage);
-            Series item=new Series(d,points,coverage,Voltage.low(a,d.id),Voltage.high(a,d.id),Sockets.color(index++));series.add(item);
+            Series item=new Series(d,points,coverage,Voltage.low(a,d.id),Voltage.high(a,d.id),a.seriesColor(index,Sockets.color(index)));index++;series.add(item);
             a.add(card,a.text("— "+d.name+" · пороги "+item.low+"–"+item.high+" В",14,item.color,true),5);
         }
         if(series.isEmpty()){a.add(card,a.text("Додайте розетку в налаштуваннях.",14,a.MUTED,false),9);return;}
@@ -67,7 +85,7 @@ final class VoltageGraph {
         final MainActivity a;final long first,last;final ArrayList<Series> series;final TimelinePanel.Zoom zoom;final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);final ScaleGestureDetector pinch;final GestureDetector gestures;
         final double minY,maxY,step;float lastFocus,lastX,downX,downY;boolean multi,dragging;final int slop;
         Plot(MainActivity a,long first,long last,ArrayList<Series> series){
-            super(a);this.a=a;this.first=first;this.last=last;this.series=series;zoom=a.timelineZoom;
+            super(a);this.a=a;this.first=first;this.last=last;this.series=series;zoom=a.voltageZoom;
             double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY;for(Series item:series){min=Math.min(min,item.low);max=Math.max(max,item.high);for(VoltageSamples.Point p:item.points){min=Math.min(min,p.lo);max=Math.max(max,p.hi);}}
             double span=Math.max(20,max-min);step=span<=60?10:span<=120?20:span<=300?50:100;minY=Math.max(0,Math.floor((min-step/2)/step)*step);maxY=Math.ceil((max+step/2)/step)*step;
             slop=ViewConfiguration.get(a).getScaledTouchSlop();setContentDescription("Графік напруги в вольтах, нижній і верхній пороги. Масштаб двома пальцями.");

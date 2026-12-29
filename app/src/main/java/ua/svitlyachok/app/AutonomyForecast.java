@@ -25,8 +25,25 @@ final class AutonomyForecast {
         final AutonomyForecastMath.Estimate estimate;final AutonomyComparison.Load load;final int initial,startPercent,source;final long anchor;
         Result(AutonomyForecastMath.Estimate estimate,AutonomyComparison.Load load,int initial,long anchor,int startPercent,int source){this.estimate=estimate;this.load=load;this.initial=initial;this.anchor=anchor;this.startPercent=startPercent;this.source=source;}
     }
-    static int threshold(Context c){return Math.max(0,Math.min(100,Store.prefs(c).getInt(THRESHOLD,20)));}
-    static void setThreshold(Context c,int value){Store.prefs(c).edit().putInt(THRESHOLD,Math.max(0,Math.min(100,value))).apply();if(value==0)dismiss(c);sync(c);}
+    private static final String LEVEL_PREFIX="manual_autonomy_threshold_v2_", COLOR_PREFIX="manual_autonomy_color_threshold_v2_", ALERT_MASK="manual_autonomy_alert_mask_v2", ALERT_AT="manual_autonomy_alert_at_v2";
+    static int threshold(Context c,int tier){
+        int fallback=ChargeLevels.defaultThreshold(tier);
+        if(tier==1){int legacy=Store.prefs(c).getInt(THRESHOLD,20);if(legacy==0||legacy>10&&legacy<=100)fallback=legacy;}
+        return Math.max(0,Math.min(100,Store.prefs(c).getInt(LEVEL_PREFIX+tier,fallback)));
+    }
+    private static int[] thresholds(Context c){return new int[]{threshold(c,1),threshold(c,2),threshold(c,3)};}
+    static int colorThreshold(Context c,int tier){
+        int current=threshold(c,tier);
+        return current>0?current:Store.prefs(c).getInt(COLOR_PREFIX+tier,ChargeLevels.defaultThreshold(tier));
+    }
+    static int colorLevel(Context c,double percent){return ChargeLevels.level(percent,new int[]{colorThreshold(c,1),colorThreshold(c,2),colorThreshold(c,3)});}
+    static boolean setThreshold(Context c,int tier,int value){
+        if(tier<1||tier>3||value<0||value>100)return false;
+        int[] values=thresholds(c);values[tier-1]=value;
+        int[] colors={colorThreshold(c,1),colorThreshold(c,2),colorThreshold(c,3)};if(value>0)colors[tier-1]=value;
+        if(!ChargeLevels.ordered(values)||!ChargeLevels.ordered(colors))return false;
+        Store.prefs(c).edit().putInt(LEVEL_PREFIX+tier,value).putInt(COLOR_PREFIX+tier,colors[tier-1]).apply();sync(c);return true;
+    }
     private static State read(Context c){
         State state=new State();
         try{
@@ -99,11 +116,13 @@ final class AutonomyForecast {
         }
         if(changed)save(c,state);
         if(!MonitorService.visibleConnected){dismiss(c);return;}
-        int threshold=threshold(c);
-        if(threshold==0||Store.prefs(c).getLong(ALERT,0)==e.time)return;
         Result result=calculate(c,state,readings,now);
-        if(result.estimate.low(threshold)&&notice(c,result,e.time)){
-            Store.prefs(c).edit().putLong(ALERT,e.time).apply();
+        int tier=ChargeLevels.alertLevel(result.estimate.percent,thresholds(c));
+        if(tier==0)return;
+        android.content.SharedPreferences prefs=Store.prefs(c);
+        int sent=prefs.getLong(ALERT_AT,0)==e.time?prefs.getInt(ALERT_MASK,0):prefs.getLong(ALERT,0)==e.time?1:0;
+        if((sent&(1<<(tier-1)))==0&&notice(c,result,e.time,tier)){
+            prefs.edit().putLong(ALERT_AT,e.time).putInt(ALERT_MASK,sent|ChargeLevels.sentMask(tier)).apply();
         }
     }
     private static boolean hasManualTracking(Context c,List<Autonomy.Reading> readings,long outage,long now){
@@ -346,7 +365,7 @@ final class AutonomyForecast {
             detail=(!MonitorService.visibleConnected?"За останнім статусом · ":"")+start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
         }else{
             // Explicitly conditional, not a live reading of station charge.
-            // No countdown or low-charge coloring while grid state isn't confirmed OFF.
+            // The status text stays conditional; colors track the estimated percentage during charging too.
             String charge=result.initial<0?"—%":"Від "+(result.source==MANUAL||result.source==CARRY||result.source==CHARGING?"≈ ":"")+result.initial+"%";
             a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+(result.initial<0?"час невідомий":remaining));
             Store.Event last=last(Store.events(a));
@@ -354,12 +373,11 @@ final class AutonomyForecast {
                     (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
             detail=status+" · "+(result.source==CHARGING?"заряджається · за статистикою · "+rate:result.source==CARRY?"за попереднім відключенням · "+rate:result.source==UNKNOWN?"внесіть заряд":result.source==ASSUMED&&StationRecharge.enabled(a)?"100% умовно · "+rate:result.source==RECHARGE?"за підзаряджаннями · "+rate:result.source==MANUAL?"за останнім заміром · "+rate:rate);
         }
-        boolean low=live&&MonitorService.visibleConnected&&e.low(threshold(a));
-        a.autonomyForecastValue.setTextColor(low?0xffff9a9a:a.YELLOW);
-        if(glass){
-            a.autonomyForecastRemaining.setText(e.known()?remaining:"час невідомий");
-            if(a.autonomyForecastMeter!=null)a.autonomyForecastMeter.setPercent(e.known()?e.percent:Double.NaN,low);
-        }
+        double shownPercent=live?(e.known()?e.percent:Double.NaN):result.initial>=0?(e.known()?e.percent:result.initial):Double.NaN;
+        int color=a.chargeColor(colorLevel(a,shownPercent));
+        a.autonomyForecastValue.setTextColor(color);
+        if(glass)a.autonomyForecastRemaining.setText(e.known()?remaining:"час невідомий");
+        if(a.autonomyForecastMeter!=null)a.autonomyForecastMeter.setPercent(shownPercent,color);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));
     }
     static synchronized void checkUnknown(Context c){
@@ -371,7 +389,7 @@ final class AutonomyForecast {
     }
     static void monitorStopped(Context c){dismiss(c);checkUnknown(c);}
     private static void dismiss(Context c){NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm!=null)nm.cancel(NOTICE);}
-    private static boolean notice(Context c,Result result,long outage){
+    private static boolean notice(Context c,Result result,long outage,int tier){
         if(!Store.prefs(c).getBoolean("notify",true)||(Build.VERSION.SDK_INT>=33&&c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED))return false;
         NotificationManager nm=c.getSystemService(NotificationManager.class);if(nm==null||!nm.areNotificationsEnabled())return false;
         boolean sound=Store.prefs(c).getBoolean("sound",true);
@@ -385,6 +403,6 @@ final class AutonomyForecast {
         Store.Event e=last(Store.events(c));if(e==null||e.online||e.time!=outage)return false;
         PendingIntent tap=PendingIntent.getActivity(c,49805,new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         String body="За замірами залишилося приблизно "+Math.round(result.estimate.percent)+"%."+(result.estimate.remaining>=0?" До 0% — близько "+MainActivity.duration(result.estimate.remaining)+".":"")+" Перевірте станцію.";
-        try{nm.notify(NOTICE,new Notification.Builder(c,channel).setSmallIcon(R.drawable.ic_notice).setColor(0xffffd324).setContentTitle("Низький розрахунковий заряд").setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true).build());return true;}catch(RuntimeException ex){return false;}
+        try{nm.notify(NOTICE,new Notification.Builder(c,channel).setSmallIcon(R.drawable.ic_notice).setColor(tier==3?0xffff525b:tier==2?0xffff952e:0xffffcf3c).setContentTitle(ChargeLevels.name(tier)).setContentText(body).setStyle(new Notification.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true).build());return true;}catch(RuntimeException ex){return false;}
     }
 }

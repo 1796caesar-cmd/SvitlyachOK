@@ -18,13 +18,24 @@ final class PowerStats {
         a.add(card,a.text(coverage(total,span),12,a.MUTED,false),4);
     }
     private static void section(MainActivity a,String name,PowerMath.Total total,long span){LinearLayout card=a.tile(a.body,false);card.addView(a.text(name,18,a.WHITE,true));values(a,card,total,span);}
+    static void summary(MainActivity a,LinearLayout card,long first,long last,long now){
+        ArrayList<Sockets.Device> devices=Sockets.all(a);long end=Math.min(last,now);
+        if(devices.isEmpty()){a.add(card,a.text("Підключіть розетку",13,a.MUTED,false),5);return;}
+        for(Sockets.Device d:devices){
+            PowerMath.Total total=new PowerMath.Total();
+            if(end>first)total=PowerMath.integrate(PowerSamples.read(a,d.id,first,end,now),Collections.singletonList(new PowerMath.Range(first,end))).get(0);
+            TimelinePanel.summaryValue(a,card,d.name,total.covered==0?"—":energy(total.wh),a.YELLOW);
+            if(total.covered>0)a.add(card,a.text(coverage(total,end-first),12,a.MUTED,false),2);
+        }
+        if(!Power.enabled(a))a.add(card,a.text("Моніторинг вимкнено · збережені дані",12,a.MUTED,false),5);
+    }
     static void show(MainActivity a,long first,long last,long now){
         ArrayList<Sockets.Device> devices=Sockets.all(a);
         if(devices.isEmpty()){LinearLayout card=a.tile(a.body,false);card.addView(a.text("Оберіть розетку в налаштуваннях",16,a.WHITE,true));return;}
         int selected=0;for(int i=0;i<devices.size();i++)if(devices.get(i).id.equals(a.powerSocket))selected=i;
         a.powerSocket=devices.get(selected).id;
         // At most two names per row so additional supported sockets remain readable.
-        for(int i=0;i<devices.size();i+=2){LinearLayout row=a.horizontal();for(int j=i;j<Math.min(i+2,devices.size());j++){Sockets.Device d=devices.get(j);TextView button=a.button(d.name,d.id.equals(a.powerSocket),()->{a.powerSocket=d.id;if(a.contentScroll!=null)a.contentScroll.scrollTo(0,0);a.render();});button.setSingleLine(true);button.setTextSize(14);button.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);row.addView(button,lp);}a.add(a.body,row,5);}
+        for(int i=0;i<devices.size();i+=2){LinearLayout row=a.horizontal();for(int j=i;j<Math.min(i+2,devices.size());j++){Sockets.Device d=devices.get(j);TextView button=a.button(d.name,d.id.equals(a.powerSocket),()->{a.powerSocket=d.id;a.render();});button.setSingleLine(true);button.setTextSize(14);button.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(a.dp(2),0,a.dp(2),0);row.addView(button,lp);}a.add(a.body,row,5);}
         long end=Math.min(last,now);if(end<=first)return;
         ArrayList<Store.Event> events=Store.events(a);
         Set<String> manual=ManualOutages.marked(a);Map<String,VoltageOutagePolicy.Evidence> voltage=VoltageOutages.classify(a,events,manual);
@@ -49,3 +60,4 @@ final class PowerStats {
         a.add(a.body,a.text("Енергія розрахункова: потужність між сусідніми вимірюваннями × час. Тривалі прогалини, період після останнього виміру та невиміряні відключення не вважаються нулем. Розетки не сумуються. Історія споживання починається після встановлення цієї версії; зберігається до 366 діб.",12,a.MUTED,false),10);
     }
 }
+

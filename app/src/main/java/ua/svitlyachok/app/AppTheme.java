@@ -8,24 +8,29 @@ import android.view.View;
 import android.widget.Switch;
 import android.content.res.ColorStateList;
 
-/** Two local, independent presentation palettes. No operational preferences change. */
+/** Four local presentation palettes. No operational preferences change. */
 final class AppTheme {
-    static final String KEY="appearance_theme_v1", CLASSIC="classic", GLASS="glass";
+    static final String KEY="appearance_theme_v1", CLASSIC="classic", GLASS="glass", GRAPHITE="graphite", LIGHT="light";
     static final int GLASS_BG=0xff111a2d, GLASS_BLUE=0xff303e5d, GLASS_DARK=0xff19283c,
-        GLASS_EDGE=0xff60728d, GLASS_YELLOW=0xffffdb82, GLASS_WHITE=0xfff4f6ff, GLASS_MUTED=0xffbccbe2;
+        GLASS_EDGE=0xff60728d, GLASS_YELLOW=0xffffcf3c, GLASS_WHITE=0xfff4f6ff, GLASS_MUTED=0xffbccbe2;
     private AppTheme(){}
-    static boolean glass(Context c){return GLASS.equals(Store.prefs(c).getString(KEY,CLASSIC));}
-    static void set(Context c,boolean glass){Store.prefs(c).edit().putString(KEY,glass?GLASS:CLASSIC).apply();}
+    static String current(Context c){String value=Store.prefs(c).getString(KEY,CLASSIC);return GLASS.equals(value)||GRAPHITE.equals(value)||LIGHT.equals(value)?value:CLASSIC;}
+    static void set(Context c,String theme){Store.prefs(c).edit().putString(KEY,theme).apply();}
     static GradientDrawable card(MainActivity a,boolean gold,boolean active){
+        if(a.isLight()||a.isGraphite()){
+            GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,a.isLight()?(gold?new int[]{0xfffff3c5,0xffffe7a0}:new int[]{0xffffffff,0xfff9fbfe}):(gold?new int[]{0xff54462a,0xff342d21}:new int[]{0xff2b333d,0xff20262e}));
+            g.setCornerRadius(a.dp(15));g.setStroke(a.dp(active?2:1),gold||active?a.YELLOW:a.EDGE);return g;
+        }
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 gold?new int[]{0x32ffda86,0x17ffda86}:new int[]{0x31dceaff,0x13b6c9eb});
-        d.setCornerRadius(a.dp(17));d.setStroke(Math.max(1,a.dp(active?1.5f:1)),gold?0x78ffda86:active?0x99ffdb82:0x50c4d5f2);return d;
+        d.setCornerRadius(a.dp(17));d.setStroke(Math.max(1,a.dp(active?1.5f:1)),gold?0x78ffda86:active?0x99ffcf3c:0x50c4d5f2);return d;
     }
     static GradientDrawable inset(MainActivity a){
-        GradientDrawable d=new GradientDrawable();d.setColor(a.isGlass()?0x4508162a:a.DARK);
-        d.setCornerRadius(a.dp(12));d.setStroke(Math.max(1,a.dp(1)),a.isGlass()?0x46c5d8f2:a.EDGE);return d;
+        GradientDrawable d=new GradientDrawable();d.setColor(a.isGlass()&&!a.isLight()&&!a.isGraphite()?0x4508162a:a.DARK);
+        d.setCornerRadius(a.dp(12));d.setStroke(Math.max(1,a.dp(1)),a.isGlass()&&!a.isLight()&&!a.isGraphite()?0x46c5d8f2:a.EDGE);return d;
     }
     static GradientDrawable dialog(MainActivity a){
+        if(a.isLight()||a.isGraphite())return card(a,false,false);
         GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff35445f,0xff243145,0xff1c293e});
         d.setCornerRadius(a.dp(19));d.setStroke(a.dp(1),0xff66778f);return d;
     }
@@ -33,7 +38,7 @@ final class AppTheme {
         if(!a.isGlass())return;
         int[][] states={{android.R.attr.state_checked},{}};
         s.setThumbTintList(new ColorStateList(states,new int[]{a.YELLOW,a.MUTED}));
-        s.setTrackTintList(new ColorStateList(states,new int[]{0xff887754,0xff41536c}));
+        s.setTrackTintList(new ColorStateList(states,new int[]{a.isLight()?0xffe8c36b:0xff887754,a.isLight()?0xffc0cfdf:0xff41536c}));
     }
     /** Draw the backdrop once per size; three soft, elliptical radial glows. */
     static final class Backdrop extends Drawable {
@@ -82,13 +87,14 @@ final class AppTheme {
         }
     }
     static final class Meter extends View {
-        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);double percent=Double.NaN;boolean low;final MainActivity a;
+        final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);double percent=Double.NaN;int color;final MainActivity a;
         Meter(MainActivity a){super(a);this.a=a;setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
-        void setPercent(double percent,boolean low){this.percent=percent;this.low=low;invalidate();}
+        void setPercent(double percent,int color){this.percent=percent;this.color=color;invalidate();setContentDescription(Double.isFinite(percent)?"Приблизний заряд "+Math.round(percent)+"%":"Заряд невідомий");}
         @Override protected void onDraw(Canvas c){
             float h=getHeight(),w=getWidth(),rad=h/2;
-            p.setColor(0x99101d2e);c.drawRoundRect(0,0,w,h,rad,rad,p);
-            if(Double.isFinite(percent)&&percent>0){p.setColor(low?0xffff9a9a:a.YELLOW);c.drawRoundRect(0,0,(float)(w*Math.min(100,percent)/100),h,rad,rad,p);}
+            p.setColor(a.isLight()?0xffd7e2ee:a.isGraphite()?0xff11161c:0x99101d2e);c.drawRoundRect(0,0,w,h,rad,rad,p);
+            if(Double.isFinite(percent)&&percent==0){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(a.dp(1));p.setColor(color);c.drawRoundRect(.5f,.5f,w-.5f,h-.5f,rad,rad,p);p.setStyle(Paint.Style.FILL);}
+            if(Double.isFinite(percent)&&percent>0){p.setColor(color);c.drawRoundRect(0,0,(float)(w*Math.min(100,percent)/100),h,rad,rad,p);}
         }
     }
 }

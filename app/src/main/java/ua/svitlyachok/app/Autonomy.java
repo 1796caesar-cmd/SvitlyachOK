@@ -125,14 +125,22 @@ final class Autonomy {
         LinearLayout card=a.section("🔋  Автономність",4);
         Switch toggle=new Switch(a);a.styleSwitch(toggle);toggle.setText("Увімкнути автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
         toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on)StationRecharge.interrupt(a);AutonomyReminder.reset(a);AutonomyForecast.sync(a);if(!on&&a.page==4)a.page=0;a.render();});
-        if(enabled(a)){a.add(card,smallButton(a,AutonomyForecast.threshold(a)>0?"Попередження про заряд: "+AutonomyForecast.threshold(a)+"%":"Попередження про заряд: вимкнено",()->lowWarning(a)),7);int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);StationRechargeUi.settings(a,card);}
+        if(enabled(a)){
+            a.add(card,a.text("Попередження про заряд",16,a.WHITE,true),10);
+            for(int level=1;level<=3;level++){
+                final int tier=level;int value=AutonomyForecast.threshold(a,level);
+                TextView warning=smallButton(a,ChargeLevels.name(level)+": "+(value>0?value+"%":"сповіщення вимкнено · "+AutonomyForecast.colorThreshold(a,level)+"%"),()->lowWarning(a,tier));
+                warning.setTextColor(a.chargeColor(level));a.add(card,warning,6);
+            }
+            int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);StationRechargeUi.settings(a,card);
+        }
     }
-    private static void lowWarning(MainActivity a){
-        Modal modal=new Modal(a,"Попередження про низький заряд");
-        modal.add(a.text("Сповіщення під час відключення за розрахунковим зарядом. 0% — вимкнути.",14,a.MUTED,false),10);
-        ValueWheel wheel=new ValueWheel(a,100,AutonomyForecast.threshold(a),"Поріг заряду",true);
+    private static void lowWarning(MainActivity a,int level){
+        Modal modal=new Modal(a,ChargeLevels.name(level));
+        modal.add(a.text("Сповіщення під час відключення за розрахунковим зарядом. 0% — вимкнути сповіщення (колір зберігає останній поріг). Пороги мають зменшуватися від низького до критичного.",14,a.MUTED,false),10);
+        ValueWheel wheel=new ValueWheel(a,100,AutonomyForecast.threshold(a,level),"Поріг заряду",true);
         modal.panel.addView(wheel,new LinearLayout.LayoutParams(-1,a.dp(132)));
-        modal.actions("Зберегти",()->{AutonomyForecast.setThreshold(a,wheel.getValue());modal.dialog.dismiss();a.render();});modal.show();
+        modal.actions("Зберегти",()->{if(!AutonomyForecast.setThreshold(a,level,wheel.getValue())){modal.error("Вкажіть поріг між сусідніми рівнями.");return;}modal.dialog.dismiss();a.render();});modal.show();
     }
     /** A local modal using the same raised blue tiles and yellow action as the main screen. */
     static final class Modal {
@@ -203,7 +211,7 @@ final class Autonomy {
             setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             setContentDescription(description);
             GradientDrawable band=new GradientDrawable();
-            band.setColor(a.isGlass()?0xff42536e:0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
+            band.setColor(a.isLight()?0xffdbe5f0:a.isGraphite()?0xff394551:a.isGlass()?0xff42536e:0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
             LayerDrawable background=new LayerDrawable(new Drawable[]{fieldBackground(a,false),band});
             background.setLayerInset(1,a.dp(4),0,a.dp(4),0);
             background.setLayerHeight(1,a.dp(43));
@@ -265,12 +273,12 @@ final class Autonomy {
             ArrayList<Reading> readings=all.get(id);
             LinearLayout row=a.horizontal();
             TextView choice=a.button(label(a,id,readings,runs)+"\n"+AutonomySeriesEdit.count(readings.size()),id.equals(selected),()->{
-                a.autonomySession=id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;modal.dialog.dismiss();a.render();
+                selectSeries(a,id);modal.dialog.dismiss();a.render();
             });
             choice.setTextSize(13);choice.setMinHeight(a.dp(72));choice.setPadding(a.dp(6),a.dp(8),a.dp(6),a.dp(8));
             LinearLayout.LayoutParams main=new LinearLayout.LayoutParams(0,-2,1);main.rightMargin=a.dp(5);row.addView(choice,main);
             TextView remove=a.button("Видалити",false,()->confirmDeleteSeries(a,id,modal,list.getParent() instanceof ScrollView?((ScrollView)list.getParent()).getScrollY():0));
-            remove.setTextSize(11);remove.setTextColor(0xffff9a9a);remove.setMinHeight(a.dp(48));remove.setPadding(a.dp(3),a.dp(8),a.dp(3),a.dp(8));
+            remove.setTextSize(11);remove.setTextColor(a.red());remove.setMinHeight(a.dp(48));remove.setPadding(a.dp(3),a.dp(8),a.dp(3),a.dp(8));
             remove.setContentDescription("Видалити моніторинг "+label(a,id,readings,runs));
             row.addView(remove,new LinearLayout.LayoutParams(a.dp(68),-2));
             a.add(list,row,7);
@@ -306,7 +314,7 @@ final class Autonomy {
                 a.autonomySession=AutonomySeriesEdit.selection(a.autonomySession,activeId(a),groups(readings,current).keySet());
             }
             if(wasActive)AutonomyReminder.reset(a);
-            a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;
+            a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.autonomySeriesLoadExpanded=false;
             confirm.dialog.dismiss();picker.dialog.dismiss();a.render();
             // Keep the refreshed picker available for managing more old series.
             chooseSeries(a,scrollY);
@@ -334,8 +342,8 @@ final class Autonomy {
             a.autonomyForecastValue.setMaxLines(2);values.addView(a.autonomyForecastValue,new LinearLayout.LayoutParams(0,-2,1));
             a.autonomyForecastRemaining=a.text("",16,a.WHITE,true);a.autonomyForecastRemaining.setGravity(Gravity.END);a.autonomyForecastRemaining.setMaxLines(2);
             values.addView(a.autonomyForecastRemaining,new LinearLayout.LayoutParams(-2,-2));a.add(card,values,3);
-            a.autonomyForecastMeter=new AppTheme.Meter(a);LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,a.dp(6));meter.topMargin=a.dp(4);card.addView(a.autonomyForecastMeter,meter);
         }else a.add(card,a.autonomyForecastValue,1);
+        a.autonomyForecastMeter=new AppTheme.Meter(a);LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,a.dp(6));meter.topMargin=a.dp(4);card.addView(a.autonomyForecastMeter,meter);
         a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
         AutonomyForecast.updateHome(a);
     }
@@ -377,41 +385,68 @@ final class Autonomy {
             }),5);
         }
     }
+    static LinearLayout panel(MainActivity a,String title,String summary,boolean expanded,Runnable toggle){
+        LinearLayout tile=a.tile(a.body,false),heading=a.horizontal(),labels=a.vertical();
+        labels.addView(a.text(title,18,a.WHITE,true));
+        if(summary!=null&&!summary.isEmpty())a.add(labels,a.text(summary,13,a.MUTED,false),3);
+        heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(a.text(expanded?"⌃":"⌄",24,a.YELLOW,true));tile.addView(heading);a.press(heading,toggle);
+        if(!expanded)return null;
+        LinearLayout card=a.vertical();a.add(tile,card,7);return card;
+    }
+    private static void selectSeries(MainActivity a,String id){
+        if(!id.equals(a.autonomySession)){a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.autonomySeriesLoadExpanded=false;}
+        a.autonomySession=id;a.autonomyResultsExpanded=true;
+        if(a.contentScroll!=null)a.contentScroll.scrollTo(0,0);
+    }
     static void show(MainActivity a){
         LinkedHashMap<String,AutonomySession> runs=runs(a);
         LinkedHashMap<String,ArrayList<Reading>> all=groups(read(a),runs);
         AutonomySession running=active(runs);
+        if(all.isEmpty())a.autonomySession="";
+        else if(!all.containsKey(a.autonomySession))a.autonomySession=running!=null&&all.containsKey(running.id)?running.id:all.keySet().iterator().next();
+        String selected=a.autonomySession;ArrayList<Reading> readings=all.getOrDefault(selected,new ArrayList<>());AutonomySession series=runs.get(selected);
+        LinearLayout status=panel(a,"Поточний моніторинг",running==null?"Не активний":"Триває · "+a.date(running.from),a.autonomyMonitorExpanded,()->{a.autonomyMonitorExpanded=!a.autonomyMonitorExpanded;a.render();});
+        if(status!=null){
+            if(running==null)a.add(status,a.button("Розпочати моніторинг",true,()->entry(a,Mode.START,null,"")),3);
+            else{
+                a.add(status,a.button("+ Додати замір заряду",true,()->entry(a,Mode.ADD,null,running.id)),3);
+                a.add(status,a.button("Завершити моніторинг",false,()->entry(a,Mode.FINISH,null,running.id)),6);
+            }
+        }
+        String resultSummary=readings.isEmpty()?"Немає замірів":readings.get(readings.size()-1).percent+"% · "+rateText(rate(readings))+" · "+a.date(readings.get(readings.size()-1).time);
+        LinearLayout result=panel(a,"Результати та графік",resultSummary,a.autonomyResultsExpanded,()->{a.autonomyResultsExpanded=!a.autonomyResultsExpanded;a.render();});
+        if(result!=null){
+            if(readings.isEmpty())a.add(result,a.text("Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),5);
+            else showResults(a,result,selected,readings,series);
+        }
+        LinearLayout reminder=panel(a,"Нагадування",AutonomyReminder.checked(a)?"Увімкнено · "+AutonomyReminderPlan.LABELS[AutonomyReminderPlan.index(AutonomyReminder.minutes(a))]:"Вимкнено",a.autonomyRemindersExpanded,()->{a.autonomyRemindersExpanded=!a.autonomyRemindersExpanded;a.render();});
+        if(reminder!=null)reminders(a,reminder,running);
         AutonomyLoadUi.profile(a,running==null?"":running.id);
-        LinearLayout status=a.tile(a.body,running!=null);
-        if(running==null){
-            status.addView(a.text("Моніторинг не активний",17,a.MUTED,true));
-            a.add(status,a.button("Розпочати моніторинг",true,()->entry(a,Mode.START,null,"")),8);
-        }else{
-            status.addView(a.text("Моніторинг триває",18,0xff9ee8a5,true));
-            a.add(status,a.text("Початок: "+a.date(running.from),13,a.MUTED,false),4);
-            a.add(status,a.button("+ Додати замір заряду",true,()->entry(a,Mode.ADD,null,running.id)),8);
-            a.add(status,a.button("Завершити моніторинг",false,()->entry(a,Mode.FINISH,null,running.id)),6);
+        LinearLayout historical=panel(a,"Історія моніторингів","Серій: "+all.size(),a.autonomyHistoryExpanded,()->{a.autonomyHistoryExpanded=!a.autonomyHistoryExpanded;a.render();});
+        if(historical!=null){
+            if(all.isEmpty())a.add(historical,a.text("Ще немає збережених серій.",14,a.MUTED,false),5);
+            else showHistory(a,historical,running,selected,readings,runs,series);
         }
-        reminders(a,status,running);
+        LinearLayout measured=panel(a,"Заміри",AutonomySeriesEdit.count(readings.size()),a.autonomyReadingsExpanded,()->{a.autonomyReadingsExpanded=!a.autonomyReadingsExpanded;a.render();});
+        if(measured!=null){if(readings.isEmpty())a.add(measured,a.text("Немає замірів",13,a.MUTED,false),5);else showReadings(a,measured,readings);}
+        AutonomyLoadUi.historyAndCompare(a,all,runs,selected);
         StationRechargeUi.show(a);
-        if(all.isEmpty()){
-            a.add(a.body,a.text("Після початку серії введіть заряд станції. Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),10);
-            return;
-        }
-        if(!all.containsKey(a.autonomySession))a.autonomySession=running!=null?running.id:all.keySet().iterator().next();
-        String selected=a.autonomySession;ArrayList<Reading> readings=all.get(selected);AutonomySession series=runs.get(selected);
+    }
+    private static void showHistory(MainActivity a,LinearLayout card,AutonomySession running,String selected,ArrayList<Reading> readings,Map<String,AutonomySession> runs,AutonomySession series){
         TextView choose=a.button(label(a,selected,readings,runs)+" · "+AutonomySeriesEdit.count(readings.size())+"  ▾",false,()->chooseSeries(a));choose.setTextSize(13);
-        a.add(a.body,a.text("Серія замірів",15,a.WHITE,true),12);a.add(a.body,choose,5);
-        if(running!=null&&!selected.equals(running.id))a.add(a.body,smallButton(a,"Показати поточну серію",()->{a.autonomySession=running.id;a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.render();}),5);
+        a.add(card,choose,5);
+        if(running!=null&&!selected.equals(running.id))a.add(card,smallButton(a,"Показати поточну серію",()->{selectSeries(a,running.id);a.render();}),5);
         long lastDay=series!=null?series.to:readings.isEmpty()?0:readings.get(readings.size()-1).time;
         ManualOutages.Interval legacy=interval(a,selected);if(series==null&&legacy!=null)lastDay=legacy.to;
         if((series==null||!series.active())&&lastDay>=AutonomyTime.dayStart(System.currentTimeMillis(),TimeZone.getDefault())){
-            a.add(a.body,smallButton(a,"+ Додати попередній замір до цієї серії",()->entry(a,Mode.ADD,null,selected)),6);
+            a.add(card,smallButton(a,"+ Додати попередній замір до цієї серії",()->entry(a,Mode.ADD,null,selected)),6);
         }
-        if(series!=null&&!series.active())a.add(a.body,a.text("Завершено: "+a.date(series.to)+" · "+duration(series.to-series.from),13,a.MUTED,false),6);
-        if(readings.isEmpty()){a.add(a.body,a.text("У цій серії ще немає замірів.",14,a.MUTED,false),8);AutonomyLoadUi.historyAndCompare(a,all,runs,selected);return;}
+        if(series!=null&&!series.active())a.add(card,a.text("Завершено: "+a.date(series.to)+" · "+duration(series.to-series.from),13,a.MUTED,false),6);
+    }
+    private static void showResults(MainActivity a,LinearLayout card,String selected,ArrayList<Reading> readings,AutonomySession series){
         Reading f=readings.get(0),l=readings.get(readings.size()-1);double rate=rate(readings);
-        LinearLayout card=a.tile(a.body,false);card.addView(a.text(l.percent+"%",33,a.YELLOW,true));
+        card.addView(a.text(l.percent+"%",33,a.YELLOW,true));
         a.add(card,a.text("Останній замір: "+a.date(l.time),13,a.MUTED,false),3);
         a.add(card,a.text("Середній розряд: "+rateText(rate),18,a.WHITE,true),8);
         a.add(card,a.text("Період замірів: "+duration(l.time-f.time)+" · "+f.percent+"% → "+l.percent+"%",14,a.WHITE,false),5);
@@ -429,12 +464,8 @@ final class Autonomy {
         }else a.add(card,a.text("Потрібно два заміри зі зниженням заряду після останнього його зростання.",13,a.MUTED,false),5);
         a.add(card,a.text("Прогноз орієнтовний, без урахування змін навантаження та похибки індикатора заряду.",12,a.MUTED,false),8);
         if(readings.size()>1)a.add(card,new BatteryGraph(a,readings),10);
-        AutonomyLoadUi.historyAndCompare(a,all,runs,selected);
-        LinearLayout history=a.tile(a.body,false),heading=a.horizontal();
-        heading.addView(a.text("Заміри · "+readings.size(),19,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
-        heading.addView(a.text(a.autonomyReadingsExpanded?"⌃":"⌄",24,a.YELLOW,true));history.addView(heading);
-        a.press(heading,()->{a.autonomyReadingsExpanded=!a.autonomyReadingsExpanded;a.render();});
-        if(!a.autonomyReadingsExpanded)return;
+    }
+    private static void showReadings(MainActivity a,LinearLayout history,ArrayList<Reading> readings){
         for(int i=readings.size()-1;i>=0;i--){
             Reading r=readings.get(i);LinearLayout row=a.horizontal();
             String desc=a.date(r.time)+" · "+r.percent+"%";
@@ -543,7 +574,7 @@ final class Autonomy {
             }
             write(a,data,current,mode==Mode.START?chosenId:null,t);
             if(mode==Mode.START||mode==Mode.FINISH||mode==Mode.ADD&&chosenId.equals(activeId(a)))AutonomyReminder.reset(a);
-            if(!chosenId.equals(a.autonomySession)){a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;}a.autonomySession=chosenId;modal.dialog.dismiss();a.render();
+            selectSeries(a,chosenId);modal.dialog.dismiss();a.render();
         });modal.show();
     }
     static final class BatteryGraph extends View {
