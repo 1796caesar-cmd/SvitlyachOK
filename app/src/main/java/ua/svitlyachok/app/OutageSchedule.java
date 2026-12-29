@@ -103,23 +103,20 @@ final class OutageSchedule {
         if(list.isEmpty())a.addWeighted(windows,centered("Відключень не заплановано",18,a.WHITE,true),5,1f);
         boolean dense=list.size()>7;
         boolean roomy=list.size()<=3;
-        // Reserve one shared duration width, so every interval has the same center.
+        // Equal proportional columns: no measuring unattached TextViews.
         int durationSize=dense?10:roomy?17:15;
-        TextView durationMeasure=a.text("",durationSize,a.WHITE,false);durationMeasure.setSingleLine(true);
-        int durationWidth=0;
-        for(Window w:list){
-            durationMeasure.setText((w.tentative?"? ":"")+durationMinutes(w.to-w.from));
-            durationMeasure.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
-            durationWidth=Math.max(durationWidth,durationMeasure.getMeasuredWidth());
-        }
+        int normalRowHeight=dense?21:roomy?37:32;
         LinearLayout pair=null;
         for(int i=0;i<list.size();i++){
             Window w=list.get(i);boolean current=dayOffset==0&&w.from<=minute&&minute<w.to;boolean past=dayOffset==0&&minute>=w.to;
-            LinearLayout row=a.horizontal();if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}if(current){android.graphics.drawable.GradientDrawable highlight=a.gradient(false,true);highlight.setStroke(a.dp(2),a.YELLOW);row.setBackground(highlight);row.setContentDescription("Поточний інтервал за графіком "+clock(w.from)+" – "+clock(w.to));}else if(past)row.setAlpha(.62f);
+            LinearLayout row=a.horizontal();row.setBaselineAligned(false);if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}if(current){android.graphics.drawable.GradientDrawable highlight=a.gradient(false,true);highlight.setStroke(a.dp(2),a.YELLOW);row.setBackground(highlight);row.setContentDescription("Поточний інтервал за графіком "+clock(w.from)+" – "+clock(w.to));}else if(past)row.setAlpha(.62f);
             row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
             int timeSize=dense?14:a.isGlass()?18:roomy?25:22;
-            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
-            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),durationSize,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(durationWidth,-2));
+            int currentDurationSize=current?Math.round(durationSize*1.25f):durationSize;
+            int rowHeight=a.dp(current?Math.round(normalRowHeight*1.20f):normalRowHeight);
+            if(current)timeSize=Math.round(timeSize*1.25f);
+            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,rowHeight,dense?0.60f:0.70f));
+            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),currentDurationSize,a.WHITE,current);dur.setSingleLine(true);dur.setHorizontallyScrolling(false);dur.setAutoSizeTextTypeUniformWithConfiguration(dense?8:10,currentDurationSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(0,rowHeight,dense?0.40f:0.30f));
             if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0){LinearLayout.LayoutParams empty=new LinearLayout.LayoutParams(0,1,1);empty.leftMargin=a.dp(3);pair.addView(new View(a),empty);}}
             else a.addWeighted(windows,row,roomy?7:4,1f);
         }
@@ -184,7 +181,31 @@ final class OutageSchedule {
     private boolean cacheValid(String group){try{if(!group.equals(p.getString("outage_cache_group","")))return false;String raw=p.getString("outage_cache_json","");return trusted(raw)&&hasCurrentDay(raw,group,System.currentTimeMillis());}catch(Exception ignored){return false;}}
     private boolean renderCache(){
         if(label==null||meta==null)return false;
-        try{String raw=p.getString("outage_cache_json","");if(!shownGroup.equals(p.getString("outage_cache_group",""))||!trusted(raw))return false;display(parseDate(raw,shownGroup,selectedDate(),false));long time=p.getLong("outage_cache_fetched",0L);showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Джерело: "+source(raw)+". Останнє успішне оновлення графіка о "+localTime(time));return true;}catch(Exception ignored){return false;}
+        String raw=p.getString("outage_cache_json","");
+        if(!shownGroup.equals(p.getString("outage_cache_group",""))||!trusted(raw))return false;
+        ArrayList<Window> plan;
+        try{plan=parseDate(raw,shownGroup,selectedDate(),false);}
+        catch(Exception unavailable){return false;}
+        try{display(plan);}
+        catch(RuntimeException layoutError){
+            // A rendering failure must not be mistaken for an unpublished day.
+            android.util.Log.w("OutageSchedule","Unable to display schedule rows",layoutError);
+            StringBuilder fallback=new StringBuilder();
+            if(plan.isEmpty())fallback.append("Відключень не заплановано");
+            for(Window w:plan){
+                if(fallback.length()>0)fallback.append("\n");
+                fallback.append(clock(w.from)).append(" – ").append(clock(w.to)).append(" · ");
+                if(w.tentative)fallback.append("? ");
+                fallback.append(durationMinutes(w.to-w.from));
+            }
+            fallback.append("\nУсього за графіком: ").append(durationMinutes(totalMinutes(plan,false)));
+            int possible=totalMinutes(plan,true);
+            if(possible>0)fallback.append("\n? Додатково можливі: ").append(durationMinutes(possible));
+            message(fallback.toString());
+        }
+        long time=p.getLong("outage_cache_fetched",0L);
+        showRefreshTime(localTime(time)+(System.currentTimeMillis()-time>MAX_AGE?" ⚠":""),"Джерело: "+source(raw)+". Останнє успішне оновлення графіка о "+localTime(time));
+        return true;
     }
     private void settingsInfo(){if(settingsStatus==null)return;String group=p.getString("outage_group","");if(!inFlight.isEmpty()){settingsStatus.setText("Оновлення графіка…");return;}if(p.getLong("outage_cache_fetched",0)>lastAttempt&&p.getString(ScheduleJob.ERROR,"").isEmpty())error="";String status=cacheValid(group)?"Останнє оновлення: "+localTime(p.getLong("outage_cache_fetched",0L)):"Графік ще не завантажено";String problem=error.isEmpty()?p.getString(ScheduleJob.ERROR,""):error;settingsStatus.setText(status+(cacheValid(group)?"\nДжерело: "+source(p.getString("outage_cache_json","")):"")+(problem.isEmpty()?"":"\n"+problem));}
     private void refresh(boolean force){
