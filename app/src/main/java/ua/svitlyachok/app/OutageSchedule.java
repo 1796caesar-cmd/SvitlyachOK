@@ -103,6 +103,15 @@ final class OutageSchedule {
         if(list.isEmpty())a.addWeighted(windows,centered("Відключень не заплановано",18,a.WHITE,true),5,1f);
         boolean dense=list.size()>7;
         boolean roomy=list.size()<=3;
+        // Reserve one shared duration width, so every interval has the same center.
+        int durationSize=dense?10:roomy?17:15;
+        TextView durationMeasure=a.text("",durationSize,a.WHITE,false);durationMeasure.setSingleLine(true);
+        int durationWidth=0;
+        for(Window w:list){
+            durationMeasure.setText((w.tentative?"? ":"")+durationMinutes(w.to-w.from));
+            durationMeasure.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            durationWidth=Math.max(durationWidth,durationMeasure.getMeasuredWidth());
+        }
         LinearLayout pair=null;
         for(int i=0;i<list.size();i++){
             Window w=list.get(i);boolean current=dayOffset==0&&w.from<=minute&&minute<w.to;boolean past=dayOffset==0&&minute>=w.to;
@@ -110,8 +119,8 @@ final class OutageSchedule {
             row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
             int timeSize=dense?14:a.isGlass()?18:roomy?25:22;
             TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
-            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:roomy?17:15,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
-            if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
+            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),durationSize,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(durationWidth,-2));
+            if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0){LinearLayout.LayoutParams empty=new LinearLayout.LayoutParams(0,1,1);empty.leftMargin=a.dp(3);pair.addView(new View(a),empty);}}
             else a.addWeighted(windows,row,roomy?7:4,1f);
         }
         LinearLayout summary=a.horizontal();TextView title=a.text("Усього за графіком:",15,a.WHITE,true);summary.addView(title,new LinearLayout.LayoutParams(0,-2,1));TextView total=a.text(durationMinutes(totalMinutes(list,false)),22,a.YELLOW,true);total.setGravity(android.view.Gravity.END);summary.addView(total);a.add(windows,summary,9);

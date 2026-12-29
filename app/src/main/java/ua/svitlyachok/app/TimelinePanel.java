@@ -87,9 +87,31 @@ final class TimelinePanel {
         header.addView(a.text(a.statsExpanded[index]?"⌃":"⌄",24,a.YELLOW,true));tile.addView(header);
         a.press(tile,()->{a.statsExpanded[index]=!a.statsExpanded[index];a.render();});return tile;
     }
-    static void summaryValue(MainActivity a,LinearLayout parent,String label,String value,int color){
-        LinearLayout row=a.horizontal();TextView title=a.text(label,14,a.MUTED,false);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView v=a.text(value,17,color,true);v.setGravity(Gravity.END);row.addView(v,new LinearLayout.LayoutParams(-2,-2));a.add(parent,row,3);
+    /** Shared summary styling: centered metrics, with thin rules instead of nested cards. */
+    static TextView summaryText(MainActivity a,String text,int size,int color,boolean bold){
+        TextView view=a.text(text,size,color,bold);a.center(view);return view;
+    }
+    static void summaryLine(MainActivity a,LinearLayout parent,int space){
+        View line=new View(a);line.setBackgroundColor(a.EDGE);
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Math.max(1,a.dp(1)));
+        lp.setMargins(a.dp(3),a.dp(space),a.dp(3),a.dp(space));parent.addView(line,lp);
+    }
+    static void summaryColumn(MainActivity a,LinearLayout row,String label,String value,int color,int valueSize){
+        if(row.getChildCount()>0){
+            View line=new View(a);line.setBackgroundColor(a.EDGE);
+            line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(Math.max(1,a.dp(1)),-1);
+            lp.topMargin=a.dp(3);lp.bottomMargin=a.dp(3);row.addView(line,lp);
+        }
+        LinearLayout cell=a.vertical();cell.setGravity(Gravity.CENTER);
+        cell.setPadding(a.dp(3),0,a.dp(3),0);
+        if(!label.isEmpty()){
+            TextView title=summaryText(a,label,12,a.MUTED,false);
+            title.setMinHeight(a.dp(20));a.add(cell,title,0);
+        }
+        a.add(cell,summaryText(a,value,valueSize,color,true),label.isEmpty()?0:2);
+        row.addView(cell,new LinearLayout.LayoutParams(0,-2,1));
     }
     private static void lightSummary(MainActivity a,LinearLayout card,long first,long last,long now){
         ArrayList<Store.Event> events=Store.events(a);Set<String> manual=ManualOutages.marked(a);
@@ -98,11 +120,14 @@ final class TimelinePanel {
         long on=0,off=0,unknown=0,voltageMs=0,manualMs=0;
         for(Segment seg:ss){long len=seg.to-seg.from;if(seg.color==ON)on+=len;else if(seg.color==ManualOutages.COLOR){on+=len;manualMs+=len;}else if(seg.color==VoltageOutages.COLOR)voltageMs+=len;else if(seg.color==OFF)off+=len;else if(seg.color==UNKNOWN)unknown+=len;}
         boolean known=on+off+voltageMs>0;
-        summaryValue(a,card,"Світло було",known?outageDuration(on):"—",a.YELLOW);
-        summaryValue(a,card,"Світла не було",known?outageDuration(off):"—",a.WHITE);
-        summaryValue(a,card,"Відключень",known?String.valueOf(ManualOutages.count(events,manual,voltage,first,Math.min(last,now))):"—",a.YELLOW);
-        if(manualMs>0||voltageMs>0)a.add(card,a.text("Окремо · ручні: "+outageDuration(manualMs)+" · через напругу: "+outageDuration(voltageMs),12,a.MUTED,false),5);
-        if(unknown>0)a.add(card,a.text("Без підтверджених даних: "+outageDuration(unknown),12,a.MUTED,false),4);
+        LinearLayout values=a.horizontal();values.setBaselineAligned(false);values.setGravity(Gravity.TOP);
+        summaryColumn(a,values,"Світло було",known?outageDuration(on):"—",a.YELLOW,16);
+        summaryColumn(a,values,"Світла не було",known?outageDuration(off):"—",a.WHITE,16);
+        summaryColumn(a,values,"Відключень",known?String.valueOf(ManualOutages.count(events,manual,voltage,first,Math.min(last,now))):"—",a.YELLOW,16);
+        a.add(card,values,5);
+        if(manualMs>0||voltageMs>0||unknown>0)summaryLine(a,card,6);
+        if(manualMs>0||voltageMs>0)a.add(card,summaryText(a,"Окремо · ручні: "+outageDuration(manualMs)+" · через напругу: "+outageDuration(voltageMs),12,a.MUTED,false),0);
+        if(unknown>0)a.add(card,summaryText(a,"Без підтверджених даних: "+outageDuration(unknown),12,a.MUTED,false),4);
     }
     private static void showLight(MainActivity a,long first,int count,long now,long today){
         ArrayList<Store.Event> events=Store.events(a);ArrayList<Mark> marks=marks(a);Set<String> manual=ManualOutages.marked(a);Map<String,VoltageOutagePolicy.Evidence> voltage=VoltageOutages.classify(a,events,manual);Set<String> dismissed=VoltageOutages.ignored(a);ArrayList<ManualOutages.Interval> intervals=ManualOutages.intervals(events,manual,voltage,now);LinearLayout card=a.tile(a.body,false);a.add(card,a.text("Фактичне електропостачання",18,a.WHITE,true),0);a.add(card,a.text("Жовтий — є світло · темний — немає світла\nСвітло-сірий — майб. час\nФіолетовий — ручне відключення\nПомаранчевий — відключення через напругу",12,a.MUTED,false),5);

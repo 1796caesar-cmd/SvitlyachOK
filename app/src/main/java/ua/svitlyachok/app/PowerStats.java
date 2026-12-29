@@ -21,13 +21,17 @@ final class PowerStats {
     static void summary(MainActivity a,LinearLayout card,long first,long last,long now){
         ArrayList<Sockets.Device> devices=Sockets.all(a);long end=Math.min(last,now);
         if(devices.isEmpty()){a.add(card,a.text("Підключіть розетку",13,a.MUTED,false),5);return;}
+        boolean firstDevice=true;
         for(Sockets.Device d:devices){
+            if(!firstDevice)TimelinePanel.summaryLine(a,card,7);
+            firstDevice=false;
             PowerMath.Total total=new PowerMath.Total();
             if(end>first)total=PowerMath.integrate(PowerSamples.read(a,d.id,first,end,now),Collections.singletonList(new PowerMath.Range(first,end))).get(0);
-            TimelinePanel.summaryValue(a,card,d.name,total.covered==0?"—":energy(total.wh),a.YELLOW);
-            if(total.covered>0)a.add(card,a.text(coverage(total,end-first),12,a.MUTED,false),2);
+            a.add(card,TimelinePanel.summaryText(a,d.name,15,a.WHITE,true),4);
+            a.add(card,TimelinePanel.summaryText(a,total.covered==0?"—":energy(total.wh),17,a.YELLOW,true),3);
+            if(total.covered>0)a.add(card,TimelinePanel.summaryText(a,coverage(total,end-first),12,a.MUTED,false),3);
         }
-        if(!Power.enabled(a))a.add(card,a.text("Моніторинг вимкнено · збережені дані",12,a.MUTED,false),5);
+        if(!Power.enabled(a))a.add(card,TimelinePanel.summaryText(a,"Моніторинг вимкнено · збережені дані",12,a.MUTED,false),5);
     }
     static void show(MainActivity a,long first,long last,long now){
         ArrayList<Sockets.Device> devices=Sockets.all(a);

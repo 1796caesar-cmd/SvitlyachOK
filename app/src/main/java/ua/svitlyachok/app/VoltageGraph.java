@@ -41,18 +41,26 @@ final class VoltageGraph {
         List<Sockets.Device> devices=Sockets.all(a);
         if(devices.isEmpty()){a.add(card,a.text("Підключіть розетку",13,a.MUTED,false),5);return;}
         ArrayList<Voltage.Event> events=Voltage.events(a);
+        boolean firstDevice=true;
         for(Sockets.Device d:devices){
+            if(!firstDevice)TimelinePanel.summaryLine(a,card,7);
+            firstDevice=false;
             ArrayList<VoltageSamples.Point> points=VoltageSamples.read(a,d.id,first,Math.min(last,now),1);
-            a.add(card,a.text(d.name,14,a.WHITE,true),8);
+            a.add(card,TimelinePanel.summaryText(a,d.name,15,a.WHITE,true),4);
             double min=Double.POSITIVE_INFINITY,max=Double.NEGATIVE_INFINITY,sum=0;long count=0;
             for(VoltageSamples.Point point:points){min=Math.min(min,point.lo);max=Math.max(max,point.hi);sum+=point.total;count+=point.count;}
-            if(count==0)a.add(card,a.text("Немає вимірювань",13,a.MUTED,false),3);
+            if(count==0)a.add(card,TimelinePanel.summaryText(a,"Немає вимірювань",13,a.MUTED,false),3);
             else{
-                LinearLayout values=a.horizontal();String[] labels={"Мін.","Середня","Макс."};double[] volts={min,sum/count,max};
-                for(int i=0;i<3;i++){LinearLayout cell=a.vertical();a.add(cell,a.text(labels[i],12,a.MUTED,false),0);double v=volts[i];TextView value=a.text(Voltage.format(v),16,v<Voltage.low(a,d.id)||v>Voltage.high(a,d.id)?a.red():a.green(),true);value.setSingleLine(true);value.setAutoSizeTextTypeUniformWithConfiguration(10,16,1,android.util.TypedValue.COMPLEX_UNIT_SP);a.add(cell,value,2);values.addView(cell,new LinearLayout.LayoutParams(0,-2,1));}a.add(card,values,4);
+                LinearLayout values=a.horizontal();values.setBaselineAligned(false);values.setGravity(Gravity.TOP);
+                String[] labels={"Мін.","Середня","Макс."};double[] volts={min,sum/count,max};
+                for(int i=0;i<3;i++){
+                    double v=volts[i];
+                    TimelinePanel.summaryColumn(a,values,labels[i],Voltage.format(v),v<Voltage.low(a,d.id)||v>Voltage.high(a,d.id)?a.red():a.green(),16);
+                }
+                a.add(card,values,4);
             }
             int warnings=0;for(Voltage.Event e:events)if(e.id.equals(d.id)&&e.zone!=0&&e.time>=first&&e.time<Math.min(last,now))warnings++;
-            a.add(card,a.text("Виходів за пороги: "+warnings,12,warnings>0?a.red():a.MUTED,false),4);
+            a.add(card,TimelinePanel.summaryText(a,"Виходів за пороги: "+warnings,12,warnings>0?a.red():a.MUTED,false),4);
         }
     }
     static void show(MainActivity a,long first,long last,long now){

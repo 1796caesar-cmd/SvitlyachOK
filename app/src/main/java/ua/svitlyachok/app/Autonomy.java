@@ -455,30 +455,35 @@ final class Autonomy {
         double idle=charge==null?Double.NaN:charge.average();
         // This overview is always visible, independent of the expandable panels.
         LinearLayout tile=a.accordionTile(a.body);
-        a.add(tile,a.text("Зведення автономності",18,a.WHITE,true),2);
-        if(rows.isEmpty())a.add(tile,a.text("Недостатньо замірів для розрахунку за пристроями.",13,a.MUTED,false),4);
+        if(rows.isEmpty())a.add(tile,TimelinePanel.summaryText(a,"Недостатньо замірів для розрахунку за пристроями.",13,a.MUTED,false),4);
         else{
-            a.add(tile,a.text("Середній розряд · час від 100%",12,a.MUTED,false),2);
+            a.add(tile,TimelinePanel.summaryText(a,"Середній розряд · час від 100%",12,a.MUTED,false),3);
             int cap=Store.prefs(a).getInt(CAP,0);
+            boolean firstRow=true;
             for(AutonomySummary.Row r:rows){
+                if(!firstRow)TimelinePanel.summaryLine(a,tile,6);
+                firstRow=false;
                 double rate=r.rate();
-                LinearLayout row=a.vertical();
-                row.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));
-                row.setBackground(AppTheme.inset(a));
-                row.addView(a.text(AutonomyLoadUi.names(r.load)+(r.load.matches(current)?" · поточний набір":""),13,a.WHITE,true));
-                a.add(row,a.text(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate)),15,a.YELLOW,true),1);
+                a.add(tile,TimelinePanel.summaryText(a,AutonomyLoadUi.names(r.load)+(r.load.matches(current)?" · поточний набір":""),14,a.WHITE,true),5);
+                LinearLayout metrics=a.horizontal();metrics.setBaselineAligned(false);
+                TimelinePanel.summaryColumn(a,metrics,"",rateText(rate),a.YELLOW,16);
+                TimelinePanel.summaryColumn(a,metrics,"","≈ "+duration(AutonomyMath.remaining(100,rate)),a.YELLOW,16);
+                a.add(tile,metrics,3);
                 String more="Серій: "+r.sessions.size();
                 if(cap>0)more+=" · ≈ "+number(rate*cap/100)+" Вт від батареї";
-                a.add(row,a.text(more,11,a.MUTED,false),0);
-                a.add(tile,row,3);
+                a.add(tile,TimelinePanel.summaryText(a,more,12,a.MUTED,false),3);
             }
-            if(current.known&&!rows.get(0).load.matches(current))a.add(tile,a.text("Для поточного набору ще немає достатніх замірів.",12,a.MUTED,false),3);
+            if(current.known&&!rows.get(0).load.matches(current))a.add(tile,TimelinePanel.summaryText(a,"Для поточного набору ще немає достатніх замірів.",12,a.MUTED,false),4);
         }
         if(charge!=null){
             double charging=AutonomySummary.averageTopUp(charge);
-            a.add(tile,a.text("Середній час між підзаряджаннями",12,a.MUTED,false),4);
-            a.add(tile,a.text("100% → 95%: "+(Double.isFinite(idle)?duration(Math.round(idle)):"немає врахованих циклів"),14,Double.isFinite(idle)?a.YELLOW:a.MUTED,true),1);
-            if(Double.isFinite(charging))a.add(tile,a.text("95% → 100%: ≈ "+duration(Math.round(charging))+" · циклів: "+charge.count(),13,a.WHITE,false),1);
+            TimelinePanel.summaryLine(a,tile,6);
+            a.add(tile,TimelinePanel.summaryText(a,"Середній час між підзаряджаннями",12,a.MUTED,false),0);
+            LinearLayout metrics=a.horizontal();metrics.setBaselineAligned(false);metrics.setGravity(Gravity.TOP);
+            TimelinePanel.summaryColumn(a,metrics,"100% → 95%",Double.isFinite(idle)?duration(Math.round(idle)):"немає врахованих циклів",Double.isFinite(idle)?a.YELLOW:a.MUTED,16);
+            TimelinePanel.summaryColumn(a,metrics,"95% → 100%",Double.isFinite(charging)?"≈ "+duration(Math.round(charging)):"—",Double.isFinite(charging)?a.YELLOW:a.MUTED,16);
+            a.add(tile,metrics,4);
+            if(Double.isFinite(charging))a.add(tile,TimelinePanel.summaryText(a,"Циклів: "+charge.count(),12,a.WHITE,false),4);
         }
     }
     private static void showHistory(MainActivity a,LinearLayout card,AutonomySession running,String selected,ArrayList<Reading> readings,Map<String,AutonomySession> runs,AutonomySession series){
