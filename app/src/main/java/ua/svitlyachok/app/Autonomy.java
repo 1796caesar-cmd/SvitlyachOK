@@ -453,42 +453,32 @@ final class Autonomy {
         List<AutonomySummary.Row> rows=AutonomySummary.summarize(samples,AutonomyLoadStore.history(a),current);
         RechargeCycleMath.State charge=StationRecharge.enabled(a)?StationRecharge.view(a):null;
         double idle=charge==null?Double.NaN:charge.average();
-        LinearLayout tile=a.accordionTile(a.body),header=a.horizontal();a.accordionHeading(header);
-        header.addView(a.text("Зведення автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
-        header.addView(a.text(a.autonomySummaryExpanded?"⌃":"⌄",24,a.YELLOW,true));tile.addView(header);
-        a.press(header,()->{a.autonomySummaryExpanded=!a.autonomySummaryExpanded;a.render();});
-        if(!a.autonomySummaryExpanded){
-            if(rows.isEmpty())a.add(tile,a.compactSummary("Недостатньо замірів для розрахунку",13,a.MUTED,false),0);
-            else{
-                AutonomySummary.Row first=rows.get(0);double rate=first.rate();
-                a.add(tile,a.compactSummary(AutonomyLoadUi.names(first.load)+(first.load.matches(current)?" · поточний набір":" · з історії"),13,a.MUTED,false),0);
-                a.add(tile,a.compactSummary(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate))+(rows.size()>1?" · ще "+(rows.size()-1):""),15,a.YELLOW,true),1);
-            }
-            if(charge!=null)a.add(tile,a.compactSummary("100% → 95%: "+(Double.isFinite(idle)?duration(Math.round(idle)):"немає циклів"),13,a.MUTED,false),2);
-            return;
-        }
-        if(rows.isEmpty())a.add(tile,a.text("Для середнього розряду за пристроями потрібні заміри зі зниженням заряду та записаним набором пристроїв.",13,a.MUTED,false),7);
+        // This overview is always visible, independent of the expandable panels.
+        LinearLayout tile=a.accordionTile(a.body);
+        a.add(tile,a.text("Зведення автономності",18,a.WHITE,true),2);
+        if(rows.isEmpty())a.add(tile,a.text("Недостатньо замірів для розрахунку за пристроями.",13,a.MUTED,false),4);
         else{
-            a.add(tile,a.text("Середній розряд · орієнтовний час від 100%",13,a.MUTED,false),5);
+            a.add(tile,a.text("Середній розряд · час від 100%",12,a.MUTED,false),2);
             int cap=Store.prefs(a).getInt(CAP,0);
-            int limit=rows.size();
-            for(int i=0;i<limit;i++){
-                AutonomySummary.Row r=rows.get(i);double rate=r.rate();
-                LinearLayout row=a.vertical();row.setPadding(a.dp(9),a.dp(7),a.dp(9),a.dp(7));row.setBackground(AppTheme.inset(a));
-                row.addView(a.text(AutonomyLoadUi.names(r.load)+(r.load.matches(current)?" · поточний набір":""),14,a.WHITE,true));
-                a.add(row,a.text(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate)),18,a.YELLOW,true),4);
-                String more="Від 100% · серій: "+r.sessions.size();
+            for(AutonomySummary.Row r:rows){
+                double rate=r.rate();
+                LinearLayout row=a.vertical();
+                row.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));
+                row.setBackground(AppTheme.inset(a));
+                row.addView(a.text(AutonomyLoadUi.names(r.load)+(r.load.matches(current)?" · поточний набір":""),13,a.WHITE,true));
+                a.add(row,a.text(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate)),15,a.YELLOW,true),1);
+                String more="Серій: "+r.sessions.size();
                 if(cap>0)more+=" · ≈ "+number(rate*cap/100)+" Вт від батареї";
-                a.add(row,a.text(more,12,a.MUTED,false),3);a.add(tile,row,6);
+                a.add(row,a.text(more,11,a.MUTED,false),0);
+                a.add(tile,row,3);
             }
-            if(current.known&&!rows.get(0).load.matches(current))a.add(tile,a.text("Для поточного набору поки немає достатніх замірів.",12,a.MUTED,false),4);
+            if(current.known&&!rows.get(0).load.matches(current))a.add(tile,a.text("Для поточного набору ще немає достатніх замірів.",12,a.MUTED,false),3);
         }
         if(charge!=null){
             double charging=AutonomySummary.averageTopUp(charge);
-            a.add(tile,a.text("Підзаряджання станції",15,a.WHITE,true),10);
-            a.add(tile,a.text("Середній час між підзаряджаннями (100% → 95%)",13,a.MUTED,false),4);
-            a.add(tile,a.text(Double.isFinite(idle)?duration(Math.round(idle)):"Немає врахованих циклів",Double.isFinite(idle)?19:13,Double.isFinite(idle)?a.YELLOW:a.MUTED,true),2);
-            if(Double.isFinite(charging))a.add(tile,a.text("95% → 100%: ≈ "+duration(Math.round(charging))+" · циклів: "+charge.count(),14,a.WHITE,false),4);
+            a.add(tile,a.text("Середній час між підзаряджаннями",12,a.MUTED,false),4);
+            a.add(tile,a.text("100% → 95%: "+(Double.isFinite(idle)?duration(Math.round(idle)):"немає врахованих циклів"),14,Double.isFinite(idle)?a.YELLOW:a.MUTED,true),1);
+            if(Double.isFinite(charging))a.add(tile,a.text("95% → 100%: ≈ "+duration(Math.round(charging))+" · циклів: "+charge.count(),13,a.WHITE,false),1);
         }
     }
     private static void showHistory(MainActivity a,LinearLayout card,AutonomySession running,String selected,ArrayList<Reading> readings,Map<String,AutonomySession> runs,AutonomySession series){

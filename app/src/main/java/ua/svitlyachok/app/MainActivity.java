@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     void styleSwitch(Switch sw){AppTheme.tintSwitch(this,sw);}
 
     final Map<String,TextView> socketValues=new LinkedHashMap<>(),socketTimes=new LinkedHashMap<>(),socketWatts=new LinkedHashMap<>();
-    TextView powerValue,autonomyForecastValue,autonomyForecastDetail,outageNowLabel; long outageNowAt; boolean outageNowSnapshot; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false,autonomyRechargeExpanded=false,autonomyMonitorExpanded=false,autonomyResultsExpanded=false,autonomyHistoryExpanded=false,autonomySeriesLoadExpanded=false,autonomyRechargeHistoryExpanded=false,autonomySummaryExpanded=false;
+    TextView powerValue,autonomyForecastValue,autonomyForecastDetail,outageNowLabel; long outageNowAt; boolean outageNowSnapshot; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false,autonomyRechargeExpanded=false,autonomyMonitorExpanded=false,autonomyResultsExpanded=false,autonomyHistoryExpanded=false,autonomySeriesLoadExpanded=false,autonomyRechargeHistoryExpanded=false;
     final Set<String> autonomyChargeExpanded=new HashSet<>();
     LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections=new boolean[8]; int page=0, period=0; int statOffset=0, historyMask=0; final boolean[] statsExpanded=new boolean[3]; boolean diagnosticsPage=false,openAutonomyMonitor=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування","Автономність"}; final String[] icons={"⌂","▤","▥","⚙","🔋"};
@@ -117,7 +117,6 @@ public class MainActivity extends Activity {
     // Compact top-level accordion tiles, shared across all visual themes.
     LinearLayout accordionTile(LinearLayout p){LinearLayout v=vertical();v.setPadding(dp(12),dp(5),dp(12),dp(5));raised(v,false,false);add(p,v,6);return v;}
     void accordionHeading(LinearLayout header){header.setMinimumHeight(dp(44));}
-    TextView compactSummary(String value,int size,int color,boolean bold){TextView t=text(value,size,color,bold);t.setMaxLines(1);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
     TextView button(String name,boolean gold,Runnable r){TextView b=text(name,16,gold?selectedText():WHITE,true);center(b);b.setMinHeight(dp(51));b.setPadding(dp(10),dp(10),dp(10),dp(10));raised(b,gold,false);press(b,r);return b;}
     void showSplash(){LinearLayout s=vertical();s.setBackgroundColor(BG);s.setGravity(Gravity.CENTER);ImageView img=new ImageView(this);img.setImageResource(R.drawable.splash_art);img.setScaleType(ImageView.ScaleType.FIT_CENTER);s.addView(img,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(YELLOW));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(40),dp(40));lp.bottomMargin=dp(40);s.addView(pb,lp);setContentView(s);}
     boolean outageEnabled(){return Store.prefs(this).getBoolean("show_outage_schedule",true);}
@@ -143,7 +142,7 @@ public class MainActivity extends Activity {
         pageHost.removeAllViews();pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));buildNavigation();
     }
     private void buildPage(int oldY){
-        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;autonomyMonitorExpanded=false;autonomyResultsExpanded=false;autonomyHistoryExpanded=false;autonomySeriesLoadExpanded=false;autonomyRechargeHistoryExpanded=false;autonomySummaryExpanded=false;autonomyChargeExpanded.clear();}
+        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;autonomyMonitorExpanded=false;autonomyResultsExpanded=false;autonomyHistoryExpanded=false;autonomySeriesLoadExpanded=false;autonomyRechargeHistoryExpanded=false;autonomyChargeExpanded.clear();}
         if(page==4&&openAutonomyMonitor){autonomyMonitorExpanded=true;openAutonomyMonitor=false;}
         renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();
         voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;autonomyForecastRemaining=null;autonomyForecastMeter=null;outageNowLabel=null;
@@ -192,7 +191,7 @@ public class MainActivity extends Activity {
     private final class SwipeOrigin {
         final LinearLayout view=root;
         final int originalPage=page,scrollY=contentScroll==null?0:contentScroll.getScrollY();
-        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded,recharge=autonomyRechargeExpanded,monitor=autonomyMonitorExpanded,results=autonomyResultsExpanded,history=autonomyHistoryExpanded,seriesLoad=autonomySeriesLoadExpanded,rechargeHistory=autonomyRechargeHistoryExpanded,summary=autonomySummaryExpanded;
+        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded,recharge=autonomyRechargeExpanded,monitor=autonomyMonitorExpanded,results=autonomyResultsExpanded,history=autonomyHistoryExpanded,seriesLoad=autonomySeriesLoadExpanded,rechargeHistory=autonomyRechargeHistoryExpanded;
         final Set<String> chargeExpanded=new HashSet<>(autonomyChargeExpanded);
         final boolean[] expanded=sections.clone(),statExpanded=statsExpanded.clone();
         final int savedHistoryMask=historyMask,savedHistoryPeriod=historyPeriod.period,savedHistoryOffset=historyPeriod.offset,savedPeriod=period,savedStatOffset=statOffset;
@@ -200,7 +199,7 @@ public class MainActivity extends Activity {
         final double zoom=timelineZoom.scale,offset=timelineZoom.offset,vZoom=voltageZoom.scale,vOffset=voltageZoom.offset;
         void restore(){
             page=originalPage;renderedPage=originalPage;backgroundPage=background;renderedBackground=background;diagnosticsPage=diagnostics;
-            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomyRechargeExpanded=recharge;autonomyMonitorExpanded=monitor;autonomyResultsExpanded=results;autonomyHistoryExpanded=history;autonomySeriesLoadExpanded=seriesLoad;autonomyRechargeHistoryExpanded=rechargeHistory;autonomySummaryExpanded=summary;autonomyChargeExpanded.clear();autonomyChargeExpanded.addAll(chargeExpanded);autonomySession=session;
+            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomyRechargeExpanded=recharge;autonomyMonitorExpanded=monitor;autonomyResultsExpanded=results;autonomyHistoryExpanded=history;autonomySeriesLoadExpanded=seriesLoad;autonomyRechargeHistoryExpanded=rechargeHistory;autonomyChargeExpanded.clear();autonomyChargeExpanded.addAll(chargeExpanded);autonomySession=session;
             System.arraycopy(expanded,0,sections,0,sections.length);timelineZoom.scale=zoom;timelineZoom.offset=offset;voltageZoom.scale=vZoom;voltageZoom.offset=vOffset;historyMask=savedHistoryMask;historyPeriod.period=savedHistoryPeriod;historyPeriod.offset=savedHistoryOffset;period=savedPeriod;statOffset=savedStatOffset;System.arraycopy(statExpanded,0,statsExpanded,0,statsExpanded.length);
             timelineGesture=false;timelineRenderPending=false;
         }
@@ -396,13 +395,13 @@ public class MainActivity extends Activity {
         String since=e==null?"Перевірте підключення в налаштуваннях":(e.snapshot?"Перевірено: ":"З ")+date(e.time);
         if(glassTheme&&e!=null&&e.time>=TimelinePanel.dayStart(System.currentTimeMillis()))since=(e.snapshot?"Виявлено о ":"З ")+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date(e.time))+" · сьогодні";
         TextView subtitle=text(since,glassTheme?12:14,MUTED,false);
-        boolean noLight=e!=null&&!e.online;
-        if(noLight){
-            String title="Світла немає",prefix=e.snapshot?" з ≈ ":" з ";
+        boolean knownStatus=e!=null;
+        if(knownStatus){
+            String title=e.online?"Світло є":"Світла немає",prefix=e.snapshot?" з ≈ ":" з ";
             String when=TimelinePanel.fmt(e.time,"HH:mm");
             android.text.SpannableString styled=new android.text.SpannableString(title+prefix+when);
             styled.setSpan(new android.text.style.ForegroundColorSpan(MUTED),title.length(),title.length()+prefix.length(),0);
-            styled.setSpan(new android.text.style.ForegroundColorSpan(red()),title.length()+prefix.length(),styled.length(),0);
+            styled.setSpan(new android.text.style.ForegroundColorSpan(e.online?green():red()),title.length()+prefix.length(),styled.length(),0);
             state.setText(styled);
             state.setSingleLine(true);state.setHorizontallyScrolling(false);
             state.setAutoSizeTextTypeUniformWithConfiguration(10,glassTheme?26:30,1,android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -413,12 +412,12 @@ public class MainActivity extends Activity {
         if(glassTheme){
             LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
             top.addView(lamp,new LinearLayout.LayoutParams(dp(40),dp(40)));
-            LinearLayout words=vertical();words.setPadding(dp(10),0,dp(2),0);if(noLight)words.addView(state,new LinearLayout.LayoutParams(-1,dp(36)));else{state.setMaxLines(2);words.addView(state);}add(words,subtitle,3);
+            LinearLayout words=vertical();words.setPadding(dp(10),0,dp(2),0);if(knownStatus)words.addView(state,new LinearLayout.LayoutParams(-1,dp(36)));else{state.setMaxLines(2);words.addView(state);}add(words,subtitle,3);
             top.addView(words,new LinearLayout.LayoutParams(0,-2,1));top.addView(voltageRefresh,new LinearLayout.LayoutParams(dp(36),dp(42)));card.addView(top,new LinearLayout.LayoutParams(-1,-2));
         }else{
             LinearLayout top=horizontal();top.setGravity(Gravity.TOP);top.addView(new View(this),new LinearLayout.LayoutParams(dp(44),dp(44)));
             FrameLayout lampCenter=new FrameLayout(this);lampCenter.addView(lamp,new FrameLayout.LayoutParams(dp(52),dp(52),Gravity.CENTER));top.addView(lampCenter,new LinearLayout.LayoutParams(0,dp(52),1));top.addView(voltageRefresh,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(top,new LinearLayout.LayoutParams(-1,-2));
-            center(state);if(noLight)card.addView(state,new LinearLayout.LayoutParams(-1,dp(40)));else card.addView(state);center(subtitle);add(card,subtitle,3);
+            center(state);if(knownStatus)card.addView(state,new LinearLayout.LayoutParams(-1,dp(40)));else card.addView(state);center(subtitle);add(card,subtitle,3);
         }
         if(e!=null&&!e.online){
             // Both themes keep the approved clearly separated elapsed-time row.
