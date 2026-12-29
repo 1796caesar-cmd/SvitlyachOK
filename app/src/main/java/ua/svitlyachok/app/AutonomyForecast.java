@@ -181,25 +181,35 @@ final class AutonomyForecast {
         return result;
     }
     private static ChargeForecastMath.Rates chargeRates(Context c,RechargeCycleMath.State charge,List<Autonomy.Reading> readings,List<Store.Event> events,long at){
-        double topPoints=0,topTime=0,deepPoints=0,deepTime=0;
-        long previousEnd=0;
+        TreeMap<Long,Integer> actual=new TreeMap<>();
+        for(Autonomy.Reading r:readings)if(r.time>0&&r.time<=at&&r.percent>=0&&r.percent<=100)actual.put(r.time,r.percent);
+        try{
+            JSONArray rows=new JSONArray(Store.prefs(c).getString(CORRECTIONS,"[]"));
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);if(row==null)continue;
+                long t=row.optLong("time");int p=row.optInt("percent",-1);
+                if(t>0&&t<=at&&p>=0&&p<=100)actual.put(t,p);
+            }
+        }catch(JSONException ignored){}
+        ChargeForecastMath.Learning history=new ChargeForecastMath.Learning();
+        ChargeForecastMath.Learning current=new ChargeForecastMath.Learning();
         for(RechargeCycleMath.Cycle raw:charge.cycles){
-            if(raw.to>at)break;
-            long prior=previousEnd;previousEnd=Math.max(previousEnd,raw.to);
-            RechargeCycleMath.Cycle cycle=charge.effective(raw);
-            if(charge.excluded(raw)||cycle.watts!=charge.threshold||cycle.missing>charge.gapLimit||cycle.to<=cycle.from)continue;
-            if(cycle.kind==RechargeCycleMath.TOP_UP){topPoints+=5;topTime+=cycle.to-cycle.from;continue;}
-            // Use only a real measurement shortly before charging. Do not
-            // use invented initial percentages to train deep-charge speed.
-            Anchor actual=latestActual(c,readings,cycle.from);
-            if(actual==null||actual.time<prior||cycle.from-actual.time>15*60_000L||actual.percent>=95)continue;
-            long lastOff=0;
-            for(Store.Event e:events){if(e.time>cycle.from)break;if(!e.online)lastOff=e.time;}
-            if(lastOff>0&&actual.time/60000L<lastOff/60000L)continue;
-            deepPoints+=100-actual.percent;deepTime+=cycle.to-cycle.from;
+            if(raw.to>at||charge.excluded(raw)||raw.missing>charge.gapLimit)continue;
+            learnCharge(history,actual,events,raw.from,raw.to);
         }
-        return new ChargeForecastMath.Rates(topTime>0?topPoints*3600000.0/topTime:Double.NaN,
-                deepTime>0?deepPoints*3600000.0/deepTime:Double.NaN);
+        if(charge.charging>0&&charge.charging<=at)learnCharge(current,actual,events,charge.charging,at);
+        return current.rates(history);
+    }
+    private static void learnCharge(ChargeForecastMath.Learning learning,TreeMap<Long,Integer> actual,List<Store.Event> events,long from,long to){
+        Map.Entry<Long,Integer> previous=null;
+        for(Map.Entry<Long,Integer> point:actual.subMap(from,true,to,true).entrySet()){
+            if(previous!=null){
+                boolean interrupted=false;
+                for(Store.Event e:events)if(!e.online&&e.time>=previous.getKey()&&e.time<=point.getKey()){interrupted=true;break;}
+                if(!interrupted)learning.add(previous.getValue(),point.getValue(),point.getKey()-previous.getKey());
+            }
+            previous=point;
+        }
     }
     /** Advance a real measurement over the recorded grid intervals. Standby
       * uses the learned slow idle loss, not the outage load. When the load
@@ -226,6 +236,9 @@ final class AutonomyForecast {
         if(online){
             // Observe existing local power samples; only confirmed high-power
             // intervals count as charging. No additional polling.
+            if(StationRecharge.enabled(c)&&charge.charging>0&&charge.charging<=from&&charge.fresh(at)){
+                return ChargeForecastMath.increase(percent,to-from,rates);
+            }
             if(StationRecharge.enabled(c)&&charge.lastChargeStart>0&&charge.lastChargeStart<=to){
                 List<PowerMath.Sample> samples=PowerSamples.read(c,Sockets.primary(c),from,to,at);
                 return ChargeForecastMath.online(percent,from,to,average,charge.threshold,rates,samples);
@@ -376,7 +389,7 @@ final class AutonomyForecast {
             // During charging, the main time answers a different question:
             // how long until full, not how long it could run on its battery.
             String charge=chargeKnown?"≈ "+Math.round(e.percent)+"%":"—%";
-            remaining="До 100%: "+(chargeRemaining<0?"невідомо":chargeRemaining==0?"0 хв":"≈ "+MainActivity.shortDuration(chargeRemaining));
+            remaining="До 100%: "+(chargeRemaining<0?"розрахунок прогнозу…":chargeRemaining==0?"0 хв":"≈ "+MainActivity.shortDuration(chargeRemaining));
             a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+remaining);
             detail=!chargeConfirmed?"Заряджання не підтверджено"
                     :chargingState.lowSince>0?"Світло є · перевіряємо завершення заряджання"

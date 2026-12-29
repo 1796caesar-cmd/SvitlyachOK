@@ -11,6 +11,25 @@ final class ChargeForecastMath {
         double bulk(){return Double.isFinite(deep)&&deep>0?deep:top;}
         double tail(){return Double.isFinite(top)&&top>0?top:deep;}
     }
+    /** Learn only from timestamped, real percentages. Current session wins
+     * over historical data for each measured range. */
+    static final class Learning {
+        double bulkPoints,bulkMs,tailPoints,tailMs;
+        void add(int from,int to,long ms){
+            if(from<0||to>100||to<=from||ms<60_000L)return;
+            double bulk=Math.max(0,Math.min(95,to)-from);
+            double tail=Math.max(0,to-Math.max(95,from));
+            // A crossing interval cannot identify separate speeds; assign
+            // its average to the bulk range, not to the independently learned tail.
+            if(bulk>0){bulkPoints+=to-from;bulkMs+=ms;}
+            else if(tail>0){tailPoints+=tail;tailMs+=ms;}
+        }
+        Rates rates(Learning history){
+            double deep=bulkMs>0?bulkPoints*3600000.0/bulkMs:history.bulkMs>0?history.bulkPoints*3600000.0/history.bulkMs:Double.NaN;
+            double top=tailMs>0?tailPoints*3600000.0/tailMs:history.tailMs>0?history.tailPoints*3600000.0/history.tailMs:Double.NaN;
+            return new Rates(top,deep);
+        }
+    }
     /** Approximate time to full using the same bulk/tail rates as increase().
      * Round up to whole minutes; -1 means there is no usable estimate. */
     static long remainingToFull(double percent,Rates rates){
