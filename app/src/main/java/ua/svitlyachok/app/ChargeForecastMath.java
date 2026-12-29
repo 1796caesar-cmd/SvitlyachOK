@@ -11,6 +11,24 @@ final class ChargeForecastMath {
         double bulk(){return Double.isFinite(deep)&&deep>0?deep:top;}
         double tail(){return Double.isFinite(top)&&top>0?top:deep;}
     }
+    /** Approximate time to full using the same bulk/tail rates as increase().
+     * Round up to whole minutes; -1 means there is no usable estimate. */
+    static long remainingToFull(double percent,Rates rates){
+        if(!Double.isFinite(percent)||percent<0||percent>100)return -1;
+        if(percent==100)return 0;
+        double hours=0;
+        if(percent<95){
+            double rate=rates.bulk();
+            if(!Double.isFinite(rate)||rate<=0)return -1;
+            hours+=(95-percent)/rate;
+        }
+        double tail=rates.tail();
+        if(!Double.isFinite(tail)||tail<=0)return -1;
+        hours+=(100-Math.max(95,percent))/tail;
+        double minutes=Math.ceil(hours*60);
+        return Double.isFinite(minutes)&&minutes>=0&&minutes<Long.MAX_VALUE/60000L
+                ?Math.max(1L,(long)minutes)*60000L:-1;
+    }
     static double increase(double percent,long ms,Rates rates){
         if(ms<=0||percent>=99.49)return percent;
         double hours=ms/3600000.0;

@@ -352,8 +352,17 @@ final class AutonomyForecast {
         boolean live=result!=null;
         if(!live)result=standby(a);
         AutonomyForecastMath.Estimate e=result.estimate;
-        Store.Event statusEvent=last(Store.events(a));
-        UnknownChargeNotice.observe(a,monitoring(a),MonitorService.visibleConnected&&statusEvent!=null&&statusEvent.time<=System.currentTimeMillis(),e.known());
+        List<Store.Event> statusEvents=Store.events(a);
+        Store.Event statusEvent=last(statusEvents);
+        long now=System.currentTimeMillis();
+        UnknownChargeNotice.observe(a,monitoring(a),MonitorService.visibleConnected&&statusEvent!=null&&statusEvent.time<=now,e.known());
+        RechargeCycleMath.State chargingState=!live&&statusEvent!=null&&statusEvent.online&&statusEvent.time<=now
+                &&monitoring(a)&&Power.enabled(a)&&StationRecharge.enabled(a)?StationRecharge.view(a):null;
+        boolean charging=chargingState!=null&&chargingState.charging>0&&chargingState.charging<=now;
+        boolean chargeConfirmed=charging&&MonitorService.visibleConnected&&chargingState.fresh(now);
+        boolean chargeKnown=e.known()&&result.source!=ASSUMED;
+        long chargeRemaining=chargeConfirmed&&chargeKnown
+                ?ChargeForecastMath.remainingToFull(e.percent,chargeRates(a,chargingState,Autonomy.read(a),statusEvents,now)):-1;
         String rate=Double.isFinite(e.rate)?String.format(new Locale("uk","UA"),"%.1f %%/год",e.rate):"потрібні заміри";
         String remaining=e.remaining>=0?"≈ "+MainActivity.duration(e.remaining):"час невідомий";
         String detail;
@@ -363,6 +372,16 @@ final class AutonomyForecast {
             a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+(e.known()?remaining:"час невідомий"));
             String start=result.startPercent<0?"Старт невідомий":"Старт "+(result.source==RECHARGE||result.source==CARRY?"≈ ":"")+result.startPercent+"%"+(result.source==ASSUMED?" (умовно)":result.source==MANUAL?" (замір)":"");
             detail=(!MonitorService.visibleConnected?"За останнім статусом · ":"")+start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
+        }else if(charging){
+            // During charging, the main time answers a different question:
+            // how long until full, not how long it could run on its battery.
+            String charge=chargeKnown?"≈ "+Math.round(e.percent)+"%":"—%";
+            remaining="До 100%: "+(chargeRemaining<0?"невідомо":chargeRemaining==0?"0 хв":"≈ "+MainActivity.shortDuration(chargeRemaining));
+            a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+remaining);
+            detail=!chargeConfirmed?"Заряджання не підтверджено"
+                    :chargingState.lowSince>0?"Світло є · перевіряємо завершення заряджання"
+                    :"Світло є · заряджається";
+            if(chargeConfirmed)detail+=" · "+(!chargeKnown?"уточніть заряд":chargeRemaining<0?"потрібна статистика заряджань":"за статистикою");
         }else{
             // Explicitly conditional, not a live reading of station charge.
             // The status text stays conditional; colors track the estimated percentage during charging too.
@@ -373,10 +392,10 @@ final class AutonomyForecast {
                     (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
             detail=status+" · "+(result.source==CHARGING?"заряджається · за статистикою · "+rate:result.source==CARRY?"за попереднім відключенням · "+rate:result.source==UNKNOWN?"внесіть заряд":result.source==ASSUMED&&StationRecharge.enabled(a)?"100% умовно · "+rate:result.source==RECHARGE?"за підзаряджаннями · "+rate:result.source==MANUAL?"за останнім заміром · "+rate:rate);
         }
-        double shownPercent=live?(e.known()?e.percent:Double.NaN):result.initial>=0?(e.known()?e.percent:result.initial):Double.NaN;
+        double shownPercent=charging&&!chargeKnown?Double.NaN:live?(e.known()?e.percent:Double.NaN):result.initial>=0?(e.known()?e.percent:result.initial):Double.NaN;
         int color=a.chargeColor(colorLevel(a,shownPercent));
         a.autonomyForecastValue.setTextColor(color);
-        if(glass)a.autonomyForecastRemaining.setText(e.known()?remaining:"час невідомий");
+        if(glass)a.autonomyForecastRemaining.setText(charging||e.known()?remaining:"час невідомий");
         if(a.autonomyForecastMeter!=null)a.autonomyForecastMeter.setPercent(shownPercent,color);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));
     }
