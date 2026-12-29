@@ -137,7 +137,7 @@ final class TimelinePanel {
             c.save();c.clipRect(left,top,right,bottom);
             for(Segment s:ss){if(s.color==UNKNOWN)continue;float from=x(s.from),to=x(s.to);if(to<=left||from>=right)continue;p.setColor(s.color==TENTATIVE?OFF:s.color);c.drawRect(from,top,to,bottom,p);}
             c.restore();
-            p.setTextSize(a.dp(10));p.setStrokeWidth(1);p.setColor(0xffa9c9e8);
+            p.setTextSize(a.dp(10));p.setStrokeWidth(1);p.setColor(a.MUTED);
             double visibleMinutes=(last-first)/60000.0/zoom.scale;
             int step=detail?180:360;
             if(zoom.scale>1.0001){double desired=visibleMinutes/Math.max(2,width/a.dp(51));int[] choices={5,10,15,30,60,120,180,360,720};step=720;for(int choice:choices)if(choice>=desired){step=choice;break;}}
@@ -166,3 +166,4 @@ final class TimelinePanel {
         @Override public boolean performClick(){return super.performClick();}
     }
 }
+

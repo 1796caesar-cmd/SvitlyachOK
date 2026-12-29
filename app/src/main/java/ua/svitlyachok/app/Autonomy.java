@@ -123,7 +123,7 @@ final class Autonomy {
     }
     static void settings(MainActivity a){
         LinearLayout card=a.section("🔋  Автономність",4);
-        Switch toggle=new Switch(a);toggle.setText("Увімкнути автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
+        Switch toggle=new Switch(a);a.styleSwitch(toggle);toggle.setText("Увімкнути автономність");toggle.setTextSize(17);toggle.setTextColor(a.WHITE);toggle.setChecked(enabled(a));card.addView(toggle);
         toggle.setOnCheckedChangeListener((v,on)->{Store.prefs(a).edit().putBoolean(ENABLED,on).apply();if(!on)StationRecharge.interrupt(a);AutonomyReminder.reset(a);AutonomyForecast.sync(a);if(!on&&a.page==4)a.page=0;a.render();});
         if(enabled(a)){a.add(card,smallButton(a,AutonomyForecast.threshold(a)>0?"Попередження про заряд: "+AutonomyForecast.threshold(a)+"%":"Попередження про заряд: вимкнено",()->lowWarning(a)),7);int cap=Store.prefs(a).getInt(CAP,0);a.add(card,smallButton(a,cap>0?"Ємність станції: "+cap+" Вт·год":"Ємність станції (необов’язково)",()->capacity(a)),7);StationRechargeUi.settings(a,card);}
     }
@@ -142,7 +142,7 @@ final class Autonomy {
             this.a=a;
             dialog=new Dialog(a);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             panel=a.vertical();panel.setPadding(a.dp(16),a.dp(17),a.dp(16),a.dp(14));
-            a.raised(panel,false,false);panel.setFocusableInTouchMode(true);
+            if(a.isGlass())panel.setBackground(AppTheme.dialog(a));else a.raised(panel,false,false);panel.setFocusableInTouchMode(true);
             panel.addView(a.text(title,20,a.WHITE,true));
             error=a.text("",13,0xffff9a9a,false);error.setVisibility(View.GONE);
             if(scrollPanel){
@@ -203,7 +203,7 @@ final class Autonomy {
             setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             setContentDescription(description);
             GradientDrawable band=new GradientDrawable();
-            band.setColor(0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
+            band.setColor(a.isGlass()?0xff42536e:0xff124c78);band.setCornerRadius(a.dp(8));band.setStroke(a.dp(1),a.EDGE);
             LayerDrawable background=new LayerDrawable(new Drawable[]{fieldBackground(a,false),band});
             background.setLayerInset(1,a.dp(4),0,a.dp(4),0);
             background.setLayerHeight(1,a.dp(43));
@@ -327,9 +327,16 @@ final class Autonomy {
         LinearLayout.LayoutParams adjustLp=new LinearLayout.LayoutParams(-2,-2);adjustLp.rightMargin=a.dp(4);header.addView(adjust,adjustLp);
         TextView add=smallButton(a,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
         add.setTextSize(12);add.setMinHeight(a.dp(32));add.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));header.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(header);
-        a.autonomyForecastValue=a.text("",22,a.YELLOW,true);
+        a.autonomyForecastValue=a.text("",a.isGlass()?29:22,a.YELLOW,true);
         a.press(a.autonomyForecastValue,()->correctCharge(a));
-        a.add(card,a.autonomyForecastValue,1);a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
+        if(a.isGlass()){
+            LinearLayout values=a.horizontal();values.setGravity(Gravity.CENTER_VERTICAL);
+            a.autonomyForecastValue.setMaxLines(2);values.addView(a.autonomyForecastValue,new LinearLayout.LayoutParams(0,-2,1));
+            a.autonomyForecastRemaining=a.text("",16,a.WHITE,true);a.autonomyForecastRemaining.setGravity(Gravity.END);a.autonomyForecastRemaining.setMaxLines(2);
+            values.addView(a.autonomyForecastRemaining,new LinearLayout.LayoutParams(-2,-2));a.add(card,values,3);
+            a.autonomyForecastMeter=new AppTheme.Meter(a);LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,a.dp(6));meter.topMargin=a.dp(4);card.addView(a.autonomyForecastMeter,meter);
+        }else a.add(card,a.autonomyForecastValue,1);
+        a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
         AutonomyForecast.updateHome(a);
     }
     private static void correctCharge(MainActivity a){
@@ -553,3 +560,4 @@ final class Autonomy {
         }
     }
 }
+

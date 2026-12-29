@@ -81,7 +81,7 @@ final class VoltageGraph {
         void horizontal(Canvas c,double v,int color,boolean dashed){paint.setColor(color);paint.setStrokeWidth(a.dp(dashed?2:1));paint.setPathEffect(dashed?new DashPathEffect(new float[]{a.dp(6),a.dp(4)},0):null);c.drawLine(left(),y(v),right(),y(v),paint);paint.setPathEffect(null);}
         @Override protected void onDraw(Canvas c){
             float l=left(),r=right(),t=top(),b=bottom();if(r<=l||b<=t)return;paint.setTextSize(a.dp(10));paint.setTextAlign(Paint.Align.RIGHT);
-            for(double v=minY;v<=maxY+.001;v+=step){horizontal(c,v,0xff294662,false);paint.setColor(a.MUTED);c.drawText(Integer.toString((int)v),l-a.dp(5),y(v)+a.dp(3),paint);}
+            for(double v=minY;v<=maxY+.001;v+=step){horizontal(c,v,a.isGlass()?a.EDGE:0xff294662,false);paint.setColor(a.MUTED);c.drawText(Integer.toString((int)v),l-a.dp(5),y(v)+a.dp(3),paint);}
             c.save();c.clipRect(l,t,r,b);for(Series item:series){horizontal(c,item.low,item.color,true);horizontal(c,item.high,item.color,true);}
             // No smoothing: retain actual mean and min/max at every observed bucket.
             for(Series item:series){ArrayList<VoltageSamples.Point> points=item.points;List<TimelinePanel.Segment> coverage=item.power;
@@ -105,3 +105,4 @@ final class VoltageGraph {
         @Override public boolean onTouchEvent(MotionEvent e){int action=e.getActionMasked();if(action==MotionEvent.ACTION_DOWN){downX=lastX=e.getX();downY=e.getY();multi=dragging=false;a.timelineGesture=true;}if(action==MotionEvent.ACTION_POINTER_DOWN){multi=true;getParent().requestDisallowInterceptTouchEvent(true);MotionEvent cancel=MotionEvent.obtain(e);cancel.setAction(MotionEvent.ACTION_CANCEL);gestures.onTouchEvent(cancel);cancel.recycle();}pinch.onTouchEvent(e);if(!multi)gestures.onTouchEvent(e);if(action==MotionEvent.ACTION_MOVE&&!multi&&zoom.scale>1.0001){float dx=e.getX()-downX,dy=e.getY()-downY;if(!dragging&&Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)){dragging=true;getParent().requestDisallowInterceptTouchEvent(true);lastX=downX;}if(dragging){zoom.pan((e.getX()-lastX)/width());lastX=e.getX();invalidate();}}if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){getParent().requestDisallowInterceptTouchEvent(false);a.finishTimelineGesture();}return true;}
     }
 }
+

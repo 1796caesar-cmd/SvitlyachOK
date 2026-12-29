@@ -15,7 +15,7 @@ final class AutonomyLoadUi {
         Switch sw=new Switch(a);sw.setText(name);sw.setTextColor(a.WHITE);sw.setTextSize(15);sw.setChecked(checked);
         int[][] states={new int[]{android.R.attr.state_checked},new int[]{}};
         sw.setThumbTintList(new ColorStateList(states,new int[]{a.YELLOW,a.MUTED}));
-        sw.setTrackTintList(new ColorStateList(states,new int[]{0xff9c7612,0xff28506e}));sw.setMinHeight(a.dp(44));return sw;
+        sw.setTrackTintList(new ColorStateList(states,new int[]{0xff9c7612,0xff28506e}));a.styleSwitch(sw);sw.setMinHeight(a.dp(44));return sw;
     }
     static String names(AutonomyComparison.Load load){
         if(!load.known)return "Навантаження не зазначене";
@@ -254,3 +254,4 @@ final class AutonomyLoadUi {
         }
     }
 }
+

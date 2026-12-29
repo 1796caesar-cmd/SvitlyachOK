@@ -103,8 +103,8 @@ final class OutageSchedule {
         LinearLayout pair=null;
         for(int i=0;i<list.size();i++){
             Window w=list.get(i);
-            LinearLayout row=a.horizontal();a.raised(row,false,false);row.setElevation(a.dp(3));row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
-            int timeSize=dense?14:roomy?25:22;
+            LinearLayout row=a.horizontal();if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
+            int timeSize=dense?14:a.isGlass()?18:roomy?25:22;
             TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,a.dp(dense?21:roomy?37:32),1));
             TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),dense?10:roomy?17:15,a.WHITE,false);dur.setSingleLine(true);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(-2,-2));
             if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0)pair.addView(new View(a),new LinearLayout.LayoutParams(0,1,1));}
@@ -192,10 +192,11 @@ final class OutageSchedule {
     void showSettings(LinearLayout form){
         // Preserve the effective queue from old address mode, not an obsolete manual choice.
         if(!"queue".equals(p.getString("outage_mode","queue"))){String current=p.getString("outage_group","");p.edit().putString("outage_mode","queue").putString("outage_queue_choice",current).remove("outage_address").remove("outage_selected_address").remove("outage_selected_group").apply();}
-        Switch enabled=new Switch(a);enabled.setText("Показувати на головній");enabled.setTextColor(a.WHITE);enabled.setTextSize(16);enabled.setChecked(p.getBoolean("show_outage_schedule",true));enabled.setOnCheckedChangeListener((v,on)->p.edit().putBoolean("show_outage_schedule",on).apply());a.add(form,enabled,8);
+        Switch enabled=new Switch(a);a.styleSwitch(enabled);enabled.setText("Показувати на головній");enabled.setTextColor(a.WHITE);enabled.setTextSize(16);enabled.setChecked(p.getBoolean("show_outage_schedule",true));enabled.setOnCheckedChangeListener((v,on)->p.edit().putBoolean("show_outage_schedule",on).apply());a.add(form,enabled,8);
         String current=p.getString("outage_group","");TextView q=a.button(valid(current)?"Підчерга "+current+"  ▾":"Оберіть підчергу  ▾",false,()->{});a.press(q,()->new AlertDialog.Builder(a).setTitle("Оберіть підчергу").setItems(GROUPS,(d,i)->{String group=GROUPS[i],old=p.getString("outage_group","");SharedPreferences.Editor edit=p.edit().putString("outage_mode","queue").putString("outage_group",group).putString("outage_queue_choice",group).remove("outage_address").remove("outage_selected_address").remove("outage_selected_group");if(!old.equals(group)){edit.remove("outage_cache_json").remove("outage_cache_group").remove("outage_cache_fetched").remove(ScheduleJob.RETRY_AT).remove(ScheduleJob.ERROR);error="";lastAttempt=0;}edit.apply();ScheduleJob.sync(a);q.setText("Підчерга "+group+"  ▾");settingsInfo();if(!old.equals(group))refresh(true);}).show());a.add(form,q,8);
         a.add(form,a.button("⟳  Оновити графік",true,()->refresh(true)),10);
         ScheduleJob.settings(a,form);
         settingsStatus=centered("",12,a.MUTED,false);a.add(form,settingsStatus,6);settingsInfo();
     }
 }
+
