@@ -24,7 +24,7 @@ final class AutonomyLoadUi {
     static void profile(MainActivity a,String active){
         List<AutonomyLoadStore.Device> devices=AutonomyLoadStore.profile(a);
         int enabled=0;for(AutonomyLoadStore.Device d:devices)if(d.on)enabled++;
-        LinearLayout card=a.tile(a.body,false),header=a.horizontal();
+        LinearLayout card=a.accordionTile(a.body),header=a.horizontal();a.accordionHeading(header);
         header.addView(a.text("Підключені пристрої · "+enabled,18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
         header.addView(a.text(a.autonomyLoadsExpanded?"⌃":"⌄",24,a.YELLOW,true));card.addView(header);
         a.press(header,()->{a.autonomyLoadsExpanded=!a.autonomyLoadsExpanded;a.render();});
@@ -75,14 +75,14 @@ final class AutonomyLoadUi {
         }),10);
         modal.show();
     }
-    static void historyAndCompare(MainActivity a,Map<String,ArrayList<Autonomy.Reading>> readings,
+    static void seriesLoad(MainActivity a,LinearLayout parent,Map<String,ArrayList<Autonomy.Reading>> readings,
                                   Map<String,AutonomySession> runs,String selected){
         Map<String,List<AutonomyComparison.Change>> all=AutonomyLoadStore.history(a);
         List<AutonomyComparison.Change> changes=all.getOrDefault(selected,Collections.emptyList());
         AutonomySession run=runs.get(selected);
         long end=run!=null&&!run.active()?run.to:Long.MAX_VALUE;
         ArrayList<AutonomyComparison.Change> visible=new ArrayList<>();for(AutonomyComparison.Change c:changes)if(c.at<=end)visible.add(c);
-        LinearLayout card=Autonomy.panel(a,"Навантаження вибраної серії",visible.isEmpty()?"Не зазначено":names(visible.get(visible.size()-1).load),a.autonomySeriesLoadExpanded,()->{a.autonomySeriesLoadExpanded=!a.autonomySeriesLoadExpanded;a.render();});
+        LinearLayout card=Autonomy.panel(a,parent,"Навантаження вибраної серії",visible.isEmpty()?"Не зазначено":names(visible.get(visible.size()-1).load),a.autonomySeriesLoadExpanded,()->{a.autonomySeriesLoadExpanded=!a.autonomySeriesLoadExpanded;a.render();});
         if(card!=null){
         boolean historical=run==null||!run.active();
         boolean multi=visible.size()>1;
@@ -113,7 +113,10 @@ final class AutonomyLoadUi {
             }
         }
         }
-        LinearLayout comparison=a.tile(a.body,false),heading=a.horizontal();
+    }
+    static void compare(MainActivity a,Map<String,ArrayList<Autonomy.Reading>> readings,String selected){
+        Map<String,List<AutonomyComparison.Change>> all=AutonomyLoadStore.history(a);
+        LinearLayout comparison=a.accordionTile(a.body),heading=a.horizontal();a.accordionHeading(heading);
         heading.addView(a.text("Порівняння автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
         heading.addView(a.text(a.autonomyComparisonExpanded?"⌃":"⌄",24,a.YELLOW,true));comparison.addView(heading);
         a.press(heading,()->{a.autonomyComparisonExpanded=!a.autonomyComparisonExpanded;a.render();});

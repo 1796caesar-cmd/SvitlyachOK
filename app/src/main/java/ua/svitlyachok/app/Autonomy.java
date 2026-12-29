@@ -386,9 +386,15 @@ final class Autonomy {
         }
     }
     static LinearLayout panel(MainActivity a,String title,String summary,boolean expanded,Runnable toggle){
-        LinearLayout tile=a.tile(a.body,false),heading=a.horizontal(),labels=a.vertical();
-        labels.addView(a.text(title,18,a.WHITE,true));
-        if(summary!=null&&!summary.isEmpty())a.add(labels,a.text(summary,13,a.MUTED,false),3);
+        return panel(a,a.body,title,summary,expanded,toggle);
+    }
+    static LinearLayout panel(MainActivity a,LinearLayout parent,String title,String summary,boolean expanded,Runnable toggle){
+        boolean nested=parent!=a.body;
+        LinearLayout tile=nested?a.vertical():a.accordionTile(parent),heading=a.horizontal(),labels=a.vertical();
+        if(nested){tile.setBackground(AppTheme.inset(a));tile.setPadding(a.dp(10),a.dp(9),a.dp(10),a.dp(9));a.add(parent,tile,7);}
+        if(!nested)a.accordionHeading(heading);
+        labels.addView(a.text(title,nested?16:18,a.WHITE,true));
+        if(summary!=null&&!summary.isEmpty())a.add(labels,a.text(summary,13,a.MUTED,false),1);
         heading.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
         heading.addView(a.text(expanded?"⌃":"⌄",24,a.YELLOW,true));tile.addView(heading);a.press(heading,toggle);
         if(!expanded)return null;
@@ -396,8 +402,7 @@ final class Autonomy {
     }
     private static void selectSeries(MainActivity a,String id){
         if(!id.equals(a.autonomySession)){a.autonomyReadingsExpanded=false;a.autonomyComparisonExpanded=false;a.autonomySeriesLoadExpanded=false;}
-        a.autonomySession=id;a.autonomyResultsExpanded=true;
-        if(a.contentScroll!=null)a.contentScroll.scrollTo(0,0);
+        a.autonomySession=id;a.autonomyHistoryExpanded=true;a.autonomyResultsExpanded=true;
     }
     static void show(MainActivity a){
         LinkedHashMap<String,AutonomySession> runs=runs(a);
@@ -406,32 +411,85 @@ final class Autonomy {
         if(all.isEmpty())a.autonomySession="";
         else if(!all.containsKey(a.autonomySession))a.autonomySession=running!=null&&all.containsKey(running.id)?running.id:all.keySet().iterator().next();
         String selected=a.autonomySession;ArrayList<Reading> readings=all.getOrDefault(selected,new ArrayList<>());AutonomySession series=runs.get(selected);
+        showOverview(a,all);
         LinearLayout status=panel(a,"Поточний моніторинг",running==null?"Не активний":"Триває · "+a.date(running.from),a.autonomyMonitorExpanded,()->{a.autonomyMonitorExpanded=!a.autonomyMonitorExpanded;a.render();});
         if(status!=null){
             if(running==null)a.add(status,a.button("Розпочати моніторинг",true,()->entry(a,Mode.START,null,"")),3);
             else{
                 a.add(status,a.button("+ Додати замір заряду",true,()->entry(a,Mode.ADD,null,running.id)),3);
                 a.add(status,a.button("Завершити моніторинг",false,()->entry(a,Mode.FINISH,null,running.id)),6);
+                reminders(a,status,running);
             }
         }
-        String resultSummary=readings.isEmpty()?"Немає замірів":readings.get(readings.size()-1).percent+"% · "+rateText(rate(readings))+" · "+a.date(readings.get(readings.size()-1).time);
-        LinearLayout result=panel(a,"Результати та графік",resultSummary,a.autonomyResultsExpanded,()->{a.autonomyResultsExpanded=!a.autonomyResultsExpanded;a.render();});
-        if(result!=null){
-            if(readings.isEmpty())a.add(result,a.text("Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),5);
-            else showResults(a,result,selected,readings,series);
-        }
-        LinearLayout reminder=panel(a,"Нагадування",AutonomyReminder.checked(a)?"Увімкнено · "+AutonomyReminderPlan.LABELS[AutonomyReminderPlan.index(AutonomyReminder.minutes(a))]:"Вимкнено",a.autonomyRemindersExpanded,()->{a.autonomyRemindersExpanded=!a.autonomyRemindersExpanded;a.render();});
-        if(reminder!=null)reminders(a,reminder,running);
         AutonomyLoadUi.profile(a,running==null?"":running.id);
-        LinearLayout historical=panel(a,"Історія моніторингів","Серій: "+all.size(),a.autonomyHistoryExpanded,()->{a.autonomyHistoryExpanded=!a.autonomyHistoryExpanded;a.render();});
+        LinearLayout historical=panel(a,"Історія моніторингів","Серій: "+all.size(),a.autonomyHistoryExpanded,()->{a.autonomyHistoryExpanded=!a.autonomyHistoryExpanded;if(!a.autonomyHistoryExpanded){a.autonomyResultsExpanded=false;a.autonomyReadingsExpanded=false;a.autonomySeriesLoadExpanded=false;}a.render();});
         if(historical!=null){
             if(all.isEmpty())a.add(historical,a.text("Ще немає збережених серій.",14,a.MUTED,false),5);
-            else showHistory(a,historical,running,selected,readings,runs,series);
+            else{
+                showHistory(a,historical,running,selected,readings,runs,series);
+                String resultSummary=readings.isEmpty()?"Немає замірів":readings.get(readings.size()-1).percent+"% · "+rateText(rate(readings))+" · "+a.date(readings.get(readings.size()-1).time);
+                LinearLayout result=panel(a,historical,"Результати та графік",resultSummary,a.autonomyResultsExpanded,()->{a.autonomyResultsExpanded=!a.autonomyResultsExpanded;a.render();});
+                if(result!=null){
+                    if(readings.isEmpty())a.add(result,a.text("Для розрахунку автономності потрібні щонайменше два заміри.",14,a.MUTED,false),5);
+                    else showResults(a,result,selected,readings,series);
+                }
+                LinearLayout measured=panel(a,historical,"Заміри",AutonomySeriesEdit.count(readings.size()),a.autonomyReadingsExpanded,()->{a.autonomyReadingsExpanded=!a.autonomyReadingsExpanded;a.render();});
+                if(measured!=null){if(readings.isEmpty())a.add(measured,a.text("Немає замірів",13,a.MUTED,false),5);else showReadings(a,measured,readings);}
+                AutonomyLoadUi.seriesLoad(a,historical,all,runs,selected);
+            }
         }
-        LinearLayout measured=panel(a,"Заміри",AutonomySeriesEdit.count(readings.size()),a.autonomyReadingsExpanded,()->{a.autonomyReadingsExpanded=!a.autonomyReadingsExpanded;a.render();});
-        if(measured!=null){if(readings.isEmpty())a.add(measured,a.text("Немає замірів",13,a.MUTED,false),5);else showReadings(a,measured,readings);}
-        AutonomyLoadUi.historyAndCompare(a,all,runs,selected);
+        AutonomyLoadUi.compare(a,all,selected);
         StationRechargeUi.show(a);
+    }
+    private static void showOverview(MainActivity a,Map<String,ArrayList<Reading>> all){
+        long now=System.currentTimeMillis();
+        Map<String,List<AutonomyComparison.Sample>> samples=new LinkedHashMap<>();
+        for(Map.Entry<String,ArrayList<Reading>> entry:all.entrySet()){
+            List<AutonomyComparison.Sample> points=new ArrayList<>();
+            for(Reading r:entry.getValue())if(r.time<=now)points.add(new AutonomyComparison.Sample(r.time,r.percent));
+            samples.put(entry.getKey(),points);
+        }
+        AutonomyComparison.Load current=AutonomyLoadStore.load(AutonomyLoadStore.profile(a));
+        List<AutonomySummary.Row> rows=AutonomySummary.summarize(samples,AutonomyLoadStore.history(a),current);
+        RechargeCycleMath.State charge=StationRecharge.enabled(a)?StationRecharge.view(a):null;
+        double idle=charge==null?Double.NaN:charge.average();
+        LinearLayout tile=a.accordionTile(a.body),header=a.horizontal();a.accordionHeading(header);
+        header.addView(a.text("Зведення автономності",18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(a.text(a.autonomySummaryExpanded?"⌃":"⌄",24,a.YELLOW,true));tile.addView(header);
+        a.press(header,()->{a.autonomySummaryExpanded=!a.autonomySummaryExpanded;a.render();});
+        if(!a.autonomySummaryExpanded){
+            if(rows.isEmpty())a.add(tile,a.compactSummary("Недостатньо замірів для розрахунку",13,a.MUTED,false),0);
+            else{
+                AutonomySummary.Row first=rows.get(0);double rate=first.rate();
+                a.add(tile,a.compactSummary(AutonomyLoadUi.names(first.load)+(first.load.matches(current)?" · поточний набір":" · з історії"),13,a.MUTED,false),0);
+                a.add(tile,a.compactSummary(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate))+(rows.size()>1?" · ще "+(rows.size()-1):""),15,a.YELLOW,true),1);
+            }
+            if(charge!=null)a.add(tile,a.compactSummary("100% → 95%: "+(Double.isFinite(idle)?duration(Math.round(idle)):"немає циклів"),13,a.MUTED,false),2);
+            return;
+        }
+        if(rows.isEmpty())a.add(tile,a.text("Для середнього розряду за пристроями потрібні заміри зі зниженням заряду та записаним набором пристроїв.",13,a.MUTED,false),7);
+        else{
+            a.add(tile,a.text("Середній розряд · орієнтовний час від 100%",13,a.MUTED,false),5);
+            int cap=Store.prefs(a).getInt(CAP,0);
+            int limit=rows.size();
+            for(int i=0;i<limit;i++){
+                AutonomySummary.Row r=rows.get(i);double rate=r.rate();
+                LinearLayout row=a.vertical();row.setPadding(a.dp(9),a.dp(7),a.dp(9),a.dp(7));row.setBackground(AppTheme.inset(a));
+                row.addView(a.text(AutonomyLoadUi.names(r.load)+(r.load.matches(current)?" · поточний набір":""),14,a.WHITE,true));
+                a.add(row,a.text(rateText(rate)+" · ≈ "+duration(AutonomyMath.remaining(100,rate)),18,a.YELLOW,true),4);
+                String more="Від 100% · серій: "+r.sessions.size();
+                if(cap>0)more+=" · ≈ "+number(rate*cap/100)+" Вт від батареї";
+                a.add(row,a.text(more,12,a.MUTED,false),3);a.add(tile,row,6);
+            }
+            if(current.known&&!rows.get(0).load.matches(current))a.add(tile,a.text("Для поточного набору поки немає достатніх замірів.",12,a.MUTED,false),4);
+        }
+        if(charge!=null){
+            double charging=AutonomySummary.averageTopUp(charge);
+            a.add(tile,a.text("Підзаряджання станції",15,a.WHITE,true),10);
+            a.add(tile,a.text("Середній час між підзаряджаннями (100% → 95%)",13,a.MUTED,false),4);
+            a.add(tile,a.text(Double.isFinite(idle)?duration(Math.round(idle)):"Немає врахованих циклів",Double.isFinite(idle)?19:13,Double.isFinite(idle)?a.YELLOW:a.MUTED,true),2);
+            if(Double.isFinite(charging))a.add(tile,a.text("95% → 100%: ≈ "+duration(Math.round(charging))+" · циклів: "+charge.count(),14,a.WHITE,false),4);
+        }
     }
     private static void showHistory(MainActivity a,LinearLayout card,AutonomySession running,String selected,ArrayList<Reading> readings,Map<String,AutonomySession> runs,AutonomySession series){
         TextView choose=a.button(label(a,selected,readings,runs)+" · "+AutonomySeriesEdit.count(readings.size())+"  ▾",false,()->chooseSeries(a));choose.setTextSize(13);
@@ -514,6 +572,28 @@ final class Autonomy {
         LinearLayout clock=a.horizontal();clock.addView(hour,new LinearLayout.LayoutParams(0,a.dp(132),1));
         TextView colon=a.text(":",27,a.WHITE,true);a.center(colon);clock.addView(colon,new LinearLayout.LayoutParams(a.dp(24),-2));clock.addView(minute,new LinearLayout.LayoutParams(0,a.dp(132),1));
         modal.add(clock,6);
+        boolean[] reminderDraft={AutonomyReminder.checked(a)};
+        int[] reminderInterval={AutonomyReminderPlan.index(AutonomyReminder.minutes(a))};
+        if(mode==Mode.START){
+            Switch reminder=AutonomyLoadUi.toggle(a,"Нагадування внести дані",reminderDraft[0]);
+            modal.add(reminder,10);
+            LinearLayout options=a.vertical();
+            TextView interval=smallButton(a,"Інтервал: "+AutonomyReminderPlan.LABELS[reminderInterval[0]]+"  ▾",()->{});
+            a.press(interval,()->{
+                Modal picker=new Modal(a,"Інтервал нагадування");
+                ValueWheel choice=new ValueWheel(a,AutonomyReminderPlan.LABELS.length-1,reminderInterval[0],"Інтервал нагадування",AutonomyReminderPlan.LABELS,false);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,a.dp(132));lp.topMargin=a.dp(10);picker.panel.addView(choice,lp);
+                picker.actions("Зберегти",()->{
+                    reminderInterval[0]=choice.getValue();
+                    interval.setText("Інтервал: "+AutonomyReminderPlan.LABELS[reminderInterval[0]]+"  ▾");
+                    picker.dialog.dismiss();
+                });picker.show();
+            });
+            a.add(options,interval,3);
+            a.add(options,a.text("Відлік почнеться після збереження першого заміру.",12,a.MUTED,false),5);
+            modal.add(options,3);options.setVisibility(reminderDraft[0]?View.VISIBLE:View.GONE);
+            reminder.setOnCheckedChangeListener((v,on)->{reminderDraft[0]=on;options.setVisibility(on?View.VISIBLE:View.GONE);});
+        }
         // The suggestion follows changes of time only until the user chooses
         // a charge manually. Opening and scrolling alone never saves a reading.
         boolean[] manuallyChanged={false},updating={false};
@@ -573,6 +653,11 @@ final class Autonomy {
                 }
             }
             write(a,data,current,mode==Mode.START?chosenId:null,t);
+            if(mode==Mode.START){
+                a.autonomyMonitorExpanded=true;
+                Store.prefs(a).edit().putBoolean(AutonomyReminder.CHECKED,reminderDraft[0])
+                    .putInt(AutonomyReminder.INTERVAL,AutonomyReminderPlan.MINUTES[reminderInterval[0]]).apply();
+            }
             if(mode==Mode.START||mode==Mode.FINISH||mode==Mode.ADD&&chosenId.equals(activeId(a)))AutonomyReminder.reset(a);
             selectSeries(a,chosenId);modal.dialog.dismiss();a.render();
         });modal.show();

@@ -82,14 +82,14 @@ final class TimelinePanel {
         if(a.statsExpanded[2])PowerStats.show(a,first,last,now);
     }
     private static LinearLayout summary(MainActivity a,String title,int index){
-        LinearLayout tile=a.tile(a.body,false),header=a.horizontal();
-        header.addView(a.text(title,20,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout tile=a.accordionTile(a.body),header=a.horizontal();a.accordionHeading(header);
+        header.addView(a.text(title,18,a.WHITE,true),new LinearLayout.LayoutParams(0,-2,1));
         header.addView(a.text(a.statsExpanded[index]?"⌃":"⌄",24,a.YELLOW,true));tile.addView(header);
         a.press(tile,()->{a.statsExpanded[index]=!a.statsExpanded[index];a.render();});return tile;
     }
     static void summaryValue(MainActivity a,LinearLayout parent,String label,String value,int color){
         LinearLayout row=a.horizontal();TextView title=a.text(label,14,a.MUTED,false);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView v=a.text(value,17,color,true);v.setGravity(Gravity.END);row.addView(v,new LinearLayout.LayoutParams(-2,-2));a.add(parent,row,5);
+        TextView v=a.text(value,17,color,true);v.setGravity(Gravity.END);row.addView(v,new LinearLayout.LayoutParams(-2,-2));a.add(parent,row,3);
     }
     private static void lightSummary(MainActivity a,LinearLayout card,long first,long last,long now){
         ArrayList<Store.Event> events=Store.events(a);Set<String> manual=ManualOutages.marked(a);

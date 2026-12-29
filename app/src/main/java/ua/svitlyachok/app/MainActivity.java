@@ -62,8 +62,9 @@ public class MainActivity extends Activity {
     void styleSwitch(Switch sw){AppTheme.tintSwitch(this,sw);}
 
     final Map<String,TextView> socketValues=new LinkedHashMap<>(),socketTimes=new LinkedHashMap<>(),socketWatts=new LinkedHashMap<>();
-    TextView powerValue,autonomyForecastValue,autonomyForecastDetail,outageNowLabel; long outageNowAt; boolean outageNowSnapshot; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false,autonomyRechargeExpanded=false,autonomyMonitorExpanded=true,autonomyResultsExpanded=false,autonomyRemindersExpanded=false,autonomyHistoryExpanded=false,autonomySeriesLoadExpanded=false;
-    LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections=new boolean[8]; int page=0, period=0; int statOffset=0, historyMask=0; final boolean[] statsExpanded=new boolean[3]; boolean diagnosticsPage=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
+    TextView powerValue,autonomyForecastValue,autonomyForecastDetail,outageNowLabel; long outageNowAt; boolean outageNowSnapshot; long lastForecastMinute=-1; String powerSocket=""; String autonomySession=""; boolean autonomyLoadsExpanded=false,autonomyReadingsExpanded=false,autonomyComparisonExpanded=false,autonomyRechargeExpanded=false,autonomyMonitorExpanded=false,autonomyResultsExpanded=false,autonomyHistoryExpanded=false,autonomySeriesLoadExpanded=false,autonomyRechargeHistoryExpanded=false,autonomySummaryExpanded=false;
+    final Set<String> autonomyChargeExpanded=new HashSet<>();
+    LinearLayout root, body, shell, navigation; FrameLayout pageHost; TextView voltageValue,voltageLabel,voltageRefresh; android.animation.ObjectAnimator voltageAnimation; ScrollView contentScroll; int renderedPage=-1; boolean renderedBackground; final boolean[] sections=new boolean[8]; int page=0, period=0; int statOffset=0, historyMask=0; final boolean[] statsExpanded=new boolean[3]; boolean diagnosticsPage=false,openAutonomyMonitor=false; boolean splash=true, backgroundPage=false; Handler h=new Handler(Looper.getMainLooper());
     final String[] tabs={"Головна","Історія","Статистика","Налаштування","Автономність"}; final String[] icons={"⌂","▤","▥","⚙","🔋"};
     final android.content.SharedPreferences.OnSharedPreferenceChangeListener change=(p,k)->{if(!splash&&("events".equals(k)||"monitor_status".equals(k)|| (((k!=null&&k.endsWith(":"+Voltage.HISTORY))||ManualOutages.KEY.equals(k)||VoltageOutages.IGNORED.equals(k)||VoltageOutages.USER.equals(k))&&(page==0||page==1||page==2))||((Store.CONNECTION_HISTORY.equals(k)||Store.SCHEDULE_HISTORY.equals(k))&&page==1)||("outage_cache_fetched".equals(k)&&(page==0||page==2||page==4||diagnosticsPage))||((AutonomyReminder.DUE.equals(k)||AutonomyReminder.ERROR.equals(k))&&page==4)||(StationRecharge.SUMMARY.equals(k)&&(page==0||page==4))||((diagnosticsPage||page==3&&sections[6])&&(MonitorService.MQTT_OK.equals(k)||MonitorService.REST_OK.equals(k)||MonitorService.REST_ERROR.equals(k)||MonitorService.MQTT_RETRY.equals(k)||MonitorService.REST_RETRY.equals(k)||ScheduleJob.RETRY_AT.equals(k)||ScheduleJob.ERROR.equals(k)))))h.post(this::render);};
     final HistoryPeriod.Selection historyPeriod=new HistoryPeriod.Selection();
@@ -88,7 +89,7 @@ public class MainActivity extends Activity {
         intent.removeExtra(AutonomyReminder.OPEN);
         String active=Autonomy.activeId(this);
         if(Autonomy.enabled(this)&&!active.isEmpty()){
-            page=4;if(!active.equals(autonomySession)){autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;}autonomySession=active;backgroundPage=false;diagnosticsPage=false;render();
+            page=4;openAutonomyMonitor=true;if(!active.equals(autonomySession)){autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;}autonomySession=active;backgroundPage=false;diagnosticsPage=false;render();
         }
     }
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(!splash&&page==3)render();}
@@ -113,6 +114,10 @@ public class MainActivity extends Activity {
     void press(View v,Runnable r){v.setClickable(true);v.setFocusable(true);v.setForeground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),null,null));v.setOnClickListener(x->r.run());}
     void add(LinearLayout p,View v,int top){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(top);p.addView(v,lp);}
     LinearLayout tile(LinearLayout p,boolean active){LinearLayout v=vertical();v.setPadding(dp(16),dp(14),dp(16),dp(14));raised(v,false,active);add(p,v,14);return v;}
+    // Compact top-level accordion tiles, shared across all visual themes.
+    LinearLayout accordionTile(LinearLayout p){LinearLayout v=vertical();v.setPadding(dp(12),dp(5),dp(12),dp(5));raised(v,false,false);add(p,v,6);return v;}
+    void accordionHeading(LinearLayout header){header.setMinimumHeight(dp(44));}
+    TextView compactSummary(String value,int size,int color,boolean bold){TextView t=text(value,size,color,bold);t.setMaxLines(1);t.setEllipsize(android.text.TextUtils.TruncateAt.END);return t;}
     TextView button(String name,boolean gold,Runnable r){TextView b=text(name,16,gold?selectedText():WHITE,true);center(b);b.setMinHeight(dp(51));b.setPadding(dp(10),dp(10),dp(10),dp(10));raised(b,gold,false);press(b,r);return b;}
     void showSplash(){LinearLayout s=vertical();s.setBackgroundColor(BG);s.setGravity(Gravity.CENTER);ImageView img=new ImageView(this);img.setImageResource(R.drawable.splash_art);img.setScaleType(ImageView.ScaleType.FIT_CENTER);s.addView(img,new LinearLayout.LayoutParams(-1,0,1));ProgressBar pb=new ProgressBar(this);pb.setIndeterminateTintList(ColorStateList.valueOf(YELLOW));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(40),dp(40));lp.bottomMargin=dp(40);s.addView(pb,lp);setContentView(s);}
     boolean outageEnabled(){return Store.prefs(this).getBoolean("show_outage_schedule",true);}
@@ -138,7 +143,8 @@ public class MainActivity extends Activity {
         pageHost.removeAllViews();pageHost.addView(root,new FrameLayout.LayoutParams(-1,-1));buildNavigation();
     }
     private void buildPage(int oldY){
-        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;autonomyMonitorExpanded=true;autonomyResultsExpanded=false;autonomyRemindersExpanded=false;autonomyHistoryExpanded=false;autonomySeriesLoadExpanded=false;}
+        if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;autonomyMonitorExpanded=false;autonomyResultsExpanded=false;autonomyHistoryExpanded=false;autonomySeriesLoadExpanded=false;autonomyRechargeHistoryExpanded=false;autonomySummaryExpanded=false;autonomyChargeExpanded.clear();}
+        if(page==4&&openAutonomyMonitor){autonomyMonitorExpanded=true;openAutonomyMonitor=false;}
         renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();
         voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;autonomyForecastRemaining=null;autonomyForecastMeter=null;outageNowLabel=null;
         root=vertical();root.setClipChildren(true);root.setClipToPadding(true);
@@ -186,14 +192,15 @@ public class MainActivity extends Activity {
     private final class SwipeOrigin {
         final LinearLayout view=root;
         final int originalPage=page,scrollY=contentScroll==null?0:contentScroll.getScrollY();
-        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded,recharge=autonomyRechargeExpanded,monitor=autonomyMonitorExpanded,results=autonomyResultsExpanded,reminders=autonomyRemindersExpanded,history=autonomyHistoryExpanded,seriesLoad=autonomySeriesLoadExpanded;
+        final boolean background=backgroundPage,diagnostics=diagnosticsPage,loads=autonomyLoadsExpanded,readings=autonomyReadingsExpanded,comparison=autonomyComparisonExpanded,recharge=autonomyRechargeExpanded,monitor=autonomyMonitorExpanded,results=autonomyResultsExpanded,history=autonomyHistoryExpanded,seriesLoad=autonomySeriesLoadExpanded,rechargeHistory=autonomyRechargeHistoryExpanded,summary=autonomySummaryExpanded;
+        final Set<String> chargeExpanded=new HashSet<>(autonomyChargeExpanded);
         final boolean[] expanded=sections.clone(),statExpanded=statsExpanded.clone();
         final int savedHistoryMask=historyMask,savedHistoryPeriod=historyPeriod.period,savedHistoryOffset=historyPeriod.offset,savedPeriod=period,savedStatOffset=statOffset;
         final String session=autonomySession;
         final double zoom=timelineZoom.scale,offset=timelineZoom.offset,vZoom=voltageZoom.scale,vOffset=voltageZoom.offset;
         void restore(){
             page=originalPage;renderedPage=originalPage;backgroundPage=background;renderedBackground=background;diagnosticsPage=diagnostics;
-            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomyRechargeExpanded=recharge;autonomyMonitorExpanded=monitor;autonomyResultsExpanded=results;autonomyRemindersExpanded=reminders;autonomyHistoryExpanded=history;autonomySeriesLoadExpanded=seriesLoad;autonomySession=session;
+            autonomyLoadsExpanded=loads;autonomyReadingsExpanded=readings;autonomyComparisonExpanded=comparison;autonomyRechargeExpanded=recharge;autonomyMonitorExpanded=monitor;autonomyResultsExpanded=results;autonomyHistoryExpanded=history;autonomySeriesLoadExpanded=seriesLoad;autonomyRechargeHistoryExpanded=rechargeHistory;autonomySummaryExpanded=summary;autonomyChargeExpanded.clear();autonomyChargeExpanded.addAll(chargeExpanded);autonomySession=session;
             System.arraycopy(expanded,0,sections,0,sections.length);timelineZoom.scale=zoom;timelineZoom.offset=offset;voltageZoom.scale=vZoom;voltageZoom.offset=vOffset;historyMask=savedHistoryMask;historyPeriod.period=savedHistoryPeriod;historyPeriod.offset=savedHistoryOffset;period=savedPeriod;statOffset=savedStatOffset;System.arraycopy(statExpanded,0,statsExpanded,0,statsExpanded.length);
             timelineGesture=false;timelineRenderPending=false;
         }
@@ -389,24 +396,29 @@ public class MainActivity extends Activity {
         String since=e==null?"Перевірте підключення в налаштуваннях":(e.snapshot?"Перевірено: ":"З ")+date(e.time);
         if(glassTheme&&e!=null&&e.time>=TimelinePanel.dayStart(System.currentTimeMillis()))since=(e.snapshot?"Виявлено о ":"З ")+new SimpleDateFormat("HH:mm",new Locale("uk","UA")).format(new Date(e.time))+" · сьогодні";
         TextView subtitle=text(since,glassTheme?12:14,MUTED,false);
-        if(e!=null&&!e.online){
-            String prefix=e.snapshot?"виявлено о ":"з ";
+        boolean noLight=e!=null&&!e.online;
+        if(noLight){
+            String title="Світла немає",prefix=e.snapshot?" з ≈ ":" з ";
             String when=TimelinePanel.fmt(e.time,"HH:mm");
-            if(TimelinePanel.dayStart(e.time)!=TimelinePanel.dayStart(System.currentTimeMillis()))prefix+=TimelinePanel.fmt(e.time,"dd.MM.yyyy")+" · ";
-            android.text.SpannableString styled=new android.text.SpannableString(prefix+when);
-            styled.setSpan(new android.text.style.ForegroundColorSpan(red()),prefix.length(),styled.length(),0);
-            styled.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),prefix.length(),styled.length(),0);
-            subtitle.setText(styled);subtitle.setTextSize(glassTheme?14:16);
+            android.text.SpannableString styled=new android.text.SpannableString(title+prefix+when);
+            styled.setSpan(new android.text.style.ForegroundColorSpan(MUTED),title.length(),title.length()+prefix.length(),0);
+            styled.setSpan(new android.text.style.ForegroundColorSpan(red()),title.length()+prefix.length(),styled.length(),0);
+            state.setText(styled);
+            state.setSingleLine(true);state.setHorizontallyScrolling(false);
+            state.setAutoSizeTextTypeUniformWithConfiguration(10,glassTheme?26:30,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            boolean older=TimelinePanel.dayStart(e.time)!=TimelinePanel.dayStart(System.currentTimeMillis());
+            if(older||e.snapshot)subtitle.setText((older?TimelinePanel.fmt(e.time,"dd.MM.yyyy"):"")+(older&&e.snapshot?" · ":"")+(e.snapshot?"час виявлення":""));
+            else subtitle.setVisibility(View.GONE);
         }
         if(glassTheme){
             LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
             top.addView(lamp,new LinearLayout.LayoutParams(dp(40),dp(40)));
-            LinearLayout words=vertical();words.setPadding(dp(10),0,dp(2),0);state.setMaxLines(2);words.addView(state);add(words,subtitle,3);
+            LinearLayout words=vertical();words.setPadding(dp(10),0,dp(2),0);if(noLight)words.addView(state,new LinearLayout.LayoutParams(-1,dp(36)));else{state.setMaxLines(2);words.addView(state);}add(words,subtitle,3);
             top.addView(words,new LinearLayout.LayoutParams(0,-2,1));top.addView(voltageRefresh,new LinearLayout.LayoutParams(dp(36),dp(42)));card.addView(top,new LinearLayout.LayoutParams(-1,-2));
         }else{
             LinearLayout top=horizontal();top.setGravity(Gravity.TOP);top.addView(new View(this),new LinearLayout.LayoutParams(dp(44),dp(44)));
             FrameLayout lampCenter=new FrameLayout(this);lampCenter.addView(lamp,new FrameLayout.LayoutParams(dp(52),dp(52),Gravity.CENTER));top.addView(lampCenter,new LinearLayout.LayoutParams(0,dp(52),1));top.addView(voltageRefresh,new LinearLayout.LayoutParams(dp(44),dp(44)));card.addView(top,new LinearLayout.LayoutParams(-1,-2));
-            center(state);card.addView(state);center(subtitle);add(card,subtitle,3);
+            center(state);if(noLight)card.addView(state,new LinearLayout.LayoutParams(-1,dp(40)));else card.addView(state);center(subtitle);add(card,subtitle,3);
         }
         if(e!=null&&!e.online){
             // Both themes keep the approved clearly separated elapsed-time row.
@@ -627,12 +639,12 @@ public class MainActivity extends Activity {
         add(parent,text("Необов’язкова перевірка, якщо MQTT пропустить подію. За замовчуванням вимкнена.",12,MUTED,false),6);
     }
     LinearLayout section(String title,int index){return sectionIn(body,title,index);}
-    LinearLayout sectionIn(LinearLayout parent,String title,int index){LinearLayout l=parent==body?tile(body,false):vertical();if(parent!=body){l.setPadding(dp(3),dp(8),dp(3),dp(4));add(parent,l,8);}LinearLayout header=horizontal();header.addView(text(title,20,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView arrow=text(sections[index]?"⌃":"⌄",23,YELLOW,true);header.addView(arrow);l.addView(header);LinearLayout content=vertical();content.setVisibility(sections[index]?View.VISIBLE:View.GONE);add(l,content,3);press(header,()->{sections[index]=!sections[index];content.setVisibility(sections[index]?View.VISIBLE:View.GONE);arrow.setText(sections[index]?"⌃":"⌄");});return content;}
+    LinearLayout sectionIn(LinearLayout parent,String title,int index){LinearLayout l=parent==body?accordionTile(body):vertical();if(parent!=body){l.setPadding(dp(3),dp(8),dp(3),dp(4));add(parent,l,8);}LinearLayout header=horizontal();accordionHeading(header);header.addView(text(title,18,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));TextView arrow=text(sections[index]?"⌃":"⌄",23,YELLOW,true);header.addView(arrow);l.addView(header);LinearLayout content=vertical();content.setVisibility(sections[index]?View.VISIBLE:View.GONE);add(l,content,3);press(header,()->{sections[index]=!sections[index];content.setVisibility(sections[index]?View.VISIBLE:View.GONE);arrow.setText(sections[index]?"⌃":"⌄");});return content;}
     void settings(){
         ThemeUi.show(this);
-        LinearLayout notices=section("🔔  Сповіщення та дозволи",0);toggle(notices,"Сповіщення","notify",true);toggle(notices,"Звук сповіщень","sound",true);toggle(notices,"Втрату та відновлення моніторингу","monitor_health_alerts",true);NightModeUi.show(this,notices);
+        LinearLayout notices=section("🔔  Сповіщення",0);toggle(notices,"Сповіщення","notify",true);toggle(notices,"Звук сповіщень","sound",true);toggle(notices,"Втрату та відновлення моніторингу","monitor_health_alerts",true);NightModeUi.show(this,notices);
         add(notices,button("Тестове сповіщення",true,()->{if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){permission();return;}if(!Store.prefs(this).getBoolean("notify",true)){Toast.makeText(this,"Увімкніть сповіщення",Toast.LENGTH_SHORT).show();return;}PushService.notice(this,"СвітлячОК · Тест","Сповіщення працюють. Це тест, не відключення світла.");}),10);
-        LinearLayout permissions=sectionIn(notices,"Фонова робота та дозволи",7);backgroundContent(permissions);
+        LinearLayout permissions=section("⚙  Фонова робота та дозволи",7);backgroundContent(permissions);
         LinearLayout d=section("🔌  Пристрої",1);
         add(d,text(TuyaClient.hasSession(this)?"Smart Life: авторизовано":"Smart Life: не підключено",15,YELLOW,true),8);
         for(Sockets.Device socket:Sockets.all(this)){boolean main=socket.id.equals(Sockets.primary(this));add(d,text(socket.name+(main?" · основна":" · додаткова"),17,WHITE,true),12);add(d,button("Перейменувати  ✎",false,()->tuya.rename(socket)),5);if(!main){add(d,button("Зробити основною",false,()->tuya.promote(socket)),5);add(d,button("Прибрати розетку",false,()->tuya.remove(socket)),5);}}
@@ -643,7 +655,8 @@ add(d,text("Статус розетки — непряма ознака наяв
         LinearLayout schedule=section("⚡  Графік відключень",2);outages.showSettings(schedule);
         Autonomy.settings(this);
         LinearLayout dg=section("◎  Діагностика",6);diagnosticsContent(dg);
-        LinearLayout updates=tile(body,false);updates.addView(text("↓  Оновлення",20,WHITE,true));add(updates,text("Версія: "+BuildConfig.VERSION_NAME,13,MUTED,false),6);add(updates,button("Перевірити оновлення",true,()->updater.check(true)),10);}
+        LinearLayout updates=accordionTile(body),updateHeader=horizontal();accordionHeading(updateHeader);updateHeader.addView(text("↓  Оновлення",18,WHITE,true),new LinearLayout.LayoutParams(0,-2,1));updateHeader.addView(text("Версія: "+BuildConfig.VERSION_NAME,12,MUTED,false));updates.addView(updateHeader);
+        TextView check=button("Перевірити оновлення",true,()->updater.check(true));check.setMinHeight(dp(44));check.setPadding(dp(8),dp(5),dp(8),dp(5));add(updates,check,2);}
     Uri appUri(){return Uri.parse("package:"+getPackageName());}
     boolean launchSetting(Intent i){try{startActivity(i);return true;}catch(RuntimeException e){return false;}}
     void appDetails(){if(!launchSetting(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,appUri())))launchSetting(new Intent(Settings.ACTION_SETTINGS));}
