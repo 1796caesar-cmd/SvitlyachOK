@@ -4,7 +4,7 @@ import java.util.*;
 
 /** Conservative association, not a determination of the electrical cause. */
 final class VoltageOutagePolicy {
-    static final long MAX_DURATION=10*60_000L,LOOKBACK=2*60_000L,REPORT_LAG=60_000L;
+    static final long MAX_DURATION=30*60_000L,LOOKBACK=2*60_000L,REPORT_LAG=60_000L;
     static final class Evidence {
         final long time;final double volts;final int zone,limit;final String source;final boolean userAssigned;
         Evidence(long t,double v,int z,int l){this(t,v,z,l,"",false);}
