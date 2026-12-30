@@ -49,14 +49,21 @@ final class ManualOutages {
     /** Shared home totals on the recorded timeline; excluded intervals are not
      * counted as grid outages, and absent coverage is never invented. */
     static long[] totals(List<TimelinePanel.Segment> raw,List<Store.Event> events,Set<String> manual,Map<String,VoltageOutagePolicy.Evidence> voltage,long start,long end,long now){
-        if(end<=start)return new long[]{0,0,0};
-        long off=0,known=0;
+        if(end<=start)return new long[]{0,0,0,0,0};
+        long off=0,known=0,voltageMs=0;
         for(TimelinePanel.Segment s:overlay(raw,intervals(events,manual,voltage,now))){
             long len=Math.max(0,Math.min(end,s.to)-Math.max(start,s.from));
             if(s.color==TimelinePanel.ON||s.color==TimelinePanel.OFF||s.color==COLOR||s.color==VoltageOutages.COLOR)known+=len;
             if(s.color==TimelinePanel.OFF)off+=len;
+            else if(s.color==VoltageOutages.COLOR)voltageMs+=len;
         }
-        return new long[]{off,count(events,manual,voltage,start,Math.min(end,now)),known};
+        long voltageCount=0;
+        for(int i=0;i<events.size();i++){
+            Store.Event e=events.get(i);
+            if(!e.online&&e.time>=start&&e.time<Math.min(end,now)&&!isMarked(manual,events,i)&&VoltageOutages.evidence(voltage,events,i)!=null)voltageCount++;
+        }
+        // First three positions retain their existing meaning for history callers.
+        return new long[]{off,count(events,manual,voltage,start,Math.min(end,now)),known,voltageMs,voltageCount};
     }
     private static void append(ArrayList<TimelinePanel.Segment> list,long from,long to,int color){if(to<=from)return;TimelinePanel.Segment last=list.isEmpty()?null:list.get(list.size()-1);if(last!=null&&last.color==color&&last.to==from)last.to=to;else list.add(new TimelinePanel.Segment(from,to,color));}
     static int count(List<Store.Event> events,Set<String> marks,long start,long end){return count(events,marks,Collections.emptyMap(),start,end);}

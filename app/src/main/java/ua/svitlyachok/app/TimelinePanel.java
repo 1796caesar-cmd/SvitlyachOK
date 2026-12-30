@@ -38,12 +38,12 @@ final class TimelinePanel {
     }
     // Count recorded OFF transitions (not monitoring interruptions). Durations use the same timeline as the graph.
     static long[] outageStats(Context c,List<Store.Event> events,List<Mark> marks,long start,long end,long now){
-        if(end<=start)return new long[]{0,0,0};
+        if(end<=start)return new long[]{0,0,0,0,0};
         Set<String> manual=ManualOutages.marked(c);
         return outageStats(events,marks,start,end,now,manual,VoltageOutages.classify(c,events,manual));
     }
     static long[] outageStats(List<Store.Event> events,List<Mark> marks,long start,long end,long now,Set<String> manual,Map<String,VoltageOutagePolicy.Evidence> voltage){
-        if(end<=start)return new long[]{0,0,0};
+        if(end<=start)return new long[]{0,0,0,0,0};
         return ManualOutages.totals(statisticsSegments(events,marks,start,end,now),events,manual,voltage,start,end,now);
     }
     static final class Zoom {
@@ -141,7 +141,7 @@ final class TimelinePanel {
         if(unknown>0)a.add(totals,a.text("Без підтверджених даних: "+outageDuration(unknown)+" (не входить у підсумки)",12,a.MUTED,false),4);
         if(daily!=null){
             LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;long end=Math.min(plus(first,1),now);
-            for(ManualOutages.Interval v:intervals){long f=Math.max(first,v.from),t=Math.min(end,v.to);if(t<=f)continue;
+            for(int i=intervals.size()-1;i>=0;i--){ManualOutages.Interval v=intervals.get(i);long f=Math.max(first,v.from),t=Math.min(end,v.to);if(t<=f)continue;
                 long observed=0;for(Segment seg:daily)if(seg.color==v.color())observed+=Math.max(0,Math.min(t,seg.to)-Math.max(f,seg.from));
                 if(observed==0&&!v.complete)continue;any=true;int color=v.manual?ManualOutages.COLOR:v.voltage!=null?VoltageOutages.COLOR:a.YELLOW;
                 LinearLayout row=a.horizontal();row.setGravity(Gravity.CENTER_VERTICAL);TextView hours=a.text(fmt(f,"HH:mm")+" – "+(t==plus(first,1)?"24:00":fmt(t,"HH:mm")),14,color,true);a.center(hours);row.addView(hours,new LinearLayout.LayoutParams(0,-2,1.05f));
