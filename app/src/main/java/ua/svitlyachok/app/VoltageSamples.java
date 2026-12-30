@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Log;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeMap;
 
 /** Local minute summaries: retain the real extremes, mean and count of accepted voltage observations. */
 final class VoltageSamples extends SQLiteOpenHelper {
@@ -44,6 +46,35 @@ final class VoltageSamples extends SQLiteOpenHelper {
         Point(long f,long l,double min,double max,double sum,long n){first=f;last=l;lo=min;hi=max;total=sum;count=n;}
         long time(){return first+(last-first)/2;}
         double mean(){return total/count;}
+    }
+    /** Read only the five-minute windows preceding unmatched losses, in bounded SQL batches.
+     * The same database bucket is returned only once even if windows overlap. */
+    static ArrayList<Point> readBeforeOutages(Context c,String device,List<Long> starts){
+        TreeMap<Long,Point> points=new TreeMap<>();
+        if(device.isEmpty()||starts.isEmpty())return new ArrayList<>();
+        try{
+            SQLiteDatabase db=get(c).getReadableDatabase();
+            for(int offset=0;offset<starts.size();offset+=64){
+                int end=Math.min(starts.size(),offset+64);
+                StringBuilder sql=new StringBuilder("SELECT minute,first_t,last_t,lo,hi,total,n FROM samples WHERE device=? AND (");
+                ArrayList<String> args=new ArrayList<>();args.add(device);
+                for(int i=offset;i<end;i++){
+                    if(i>offset)sql.append(" OR ");
+                    sql.append("minute BETWEEN ? AND ?");
+                    long at=starts.get(i);
+                    args.add(Long.toString(Math.max(0,at-VoltageOutagePolicy.LOOKBACK)/60000L));
+                    args.add(Long.toString(at/60000L));
+                }
+                sql.append(")");
+                try(Cursor r=db.rawQuery(sql.toString(),args.toArray(new String[0]))){
+                    while(r.moveToNext()){
+                        long n=r.getLong(6);
+                        if(n>0)points.put(r.getLong(0),new Point(r.getLong(1),r.getLong(2),r.getDouble(3),r.getDouble(4),r.getDouble(5),n));
+                    }
+                }
+            }
+        }catch(RuntimeException e){Log.w("SvitlyachOK","Cannot read outage voltage samples",e);}
+        return new ArrayList<>(points.values());
     }
     /** Use integer minute buckets; preserve extrema even on the weekly/monthly graph. */
     static ArrayList<Point> read(Context c,String device,long from,long to,int bucketMinutes){

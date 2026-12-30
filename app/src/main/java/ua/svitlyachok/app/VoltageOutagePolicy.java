@@ -4,14 +4,33 @@ import java.util.*;
 
 /** Conservative association, not a determination of the electrical cause. */
 final class VoltageOutagePolicy {
-    static final long MAX_DURATION=30*60_000L,LOOKBACK=2*60_000L,REPORT_LAG=60_000L;
+    static final long MAX_DURATION=30*60_000L,LOOKBACK=5*60_000L,REPORT_LAG=60_000L;
     static final class Evidence {
-        final long time;final double volts;final int zone,limit;final String source;final boolean userAssigned;
-        Evidence(long t,double v,int z,int l){this(t,v,z,l,"",false);}
-        Evidence(long t,double v,int z,int l,String source){this(t,v,z,l,source,false);}
-        private Evidence(long t,double v,int z,int l,String name,boolean manual){time=t;volts=v;zone=z;limit=l;source=name;userAssigned=manual;}
-        static Evidence manual(){return new Evidence(0,Double.NaN,0,0,"",true);}
+        final long time;final double volts;final int zone,limit;final String source;final boolean userAssigned,minuteSample;
+        Evidence(long t,double v,int z,int l){this(t,v,z,l,"",false,false);}
+        Evidence(long t,double v,int z,int l,String source){this(t,v,z,l,source,false,false);}
+        private Evidence(long t,double v,int z,int l,String name,boolean manual,boolean sample){time=t;volts=v;zone=z;limit=l;source=name;userAssigned=manual;minuteSample=sample;}
+        static Evidence manual(){return new Evidence(0,Double.NaN,0,0,"",true,false);}
         boolean abnormal(){return !userAssigned&&time>0&&Double.isFinite(volts)&&volts>0&&limit>0&&((zone==-1&&volts<limit)||(zone==1&&volts>limit));}
+    }
+    /** The database preserves real minute extrema, not the exact time of each extreme. */
+    static final class Sample {
+        final long first,last;final double lo,hi;
+        Sample(long first,long last,double lo,double hi){this.first=first;this.last=last;this.lo=lo;this.hi=hi;}
+    }
+    static Evidence latestSample(long from,long to,long previousOn,List<Sample> sorted,int low,int high,String source){
+        if(from<=0||to<=from||to-from>MAX_DURATION)return null;
+        long earliest=Math.max(from-LOOKBACK,previousOn);
+        // Only use a complete minute bucket before loss, and after the last restoration:
+        // do not reuse one old low reading to explain successive outages.
+        int l=0,r=sorted.size();
+        while(l<r){int m=(l+r)>>>1;if(sorted.get(m).last<=from)l=m+1;else r=m;}
+        if(l==0)return null;
+        Sample p=sorted.get(l-1);
+        if(p.first<earliest||p.last< p.first||p.first<=0||!Double.isFinite(p.lo)||!Double.isFinite(p.hi)||p.lo<=0||p.hi<p.lo)return null;
+        if(p.lo<low)return new Evidence(p.last,p.lo,-1,low,source,false,true);
+        if(p.hi>high)return new Evidence(p.last,p.hi,1,high,source,false,true);
+        return null; // A newer normal minute supersedes an older abnormal one.
     }
     /** Work on one device's chronologically sorted alerts. A normalization on
      * a different socket must not invalidate a spike on this socket. */

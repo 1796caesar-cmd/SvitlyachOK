@@ -45,6 +45,7 @@ final class VoltageOutages {
             if(off.online||!on.online||(i>0&&!events.get(i-1).online))continue;
             if(i==0&&!off.snapshot)continue;
             String key=ManualOutages.key(off.time,on.time);
+            if(manual.contains(key)||dismissed.contains(key)||user.contains(key))continue;
             // Also allow short observed OFF/ON pairs from snapshots. Their original
             // observation timestamps remain unchanged and are shown as approximate.
             for(List<VoltageOutagePolicy.Evidence> points:byDevice.values())
@@ -54,6 +55,34 @@ final class VoltageOutages {
         Map<String,VoltageOutagePolicy.Evidence> result=VoltageOutagePolicy.assign(candidates);
         for(String key:manual)result.remove(key);
         for(String key:dismissed)result.remove(key);
+        // Alert history only records zone changes. For unclassified completed pairs,
+        // inspect actual stored minute extrema for every configured socket.
+        ArrayList<Integer> pending=new ArrayList<>();
+        ArrayList<Long> starts=new ArrayList<>();
+        for(int i=0;i+1<events.size();i++){
+            Store.Event off=events.get(i),on=events.get(i+1);
+            if(off.online||!on.online||on.time<=off.time||on.time-off.time>VoltageOutagePolicy.MAX_DURATION||(i>0&&!events.get(i-1).online)||(i==0&&!off.snapshot))continue;
+            String key=ManualOutages.key(off.time,on.time);
+            if(manual.contains(key)||dismissed.contains(key)||user.contains(key)||result.containsKey(key))continue;
+            pending.add(i);starts.add(off.time);
+        }
+        if(!pending.isEmpty()){
+            for(Sockets.Device d:Sockets.all(c)){
+                List<VoltageOutagePolicy.Sample> samples=new ArrayList<>();
+                for(VoltageSamples.Point p:VoltageSamples.readBeforeOutages(c,d.id,starts))
+                    samples.add(new VoltageOutagePolicy.Sample(p.first,p.last,p.lo,p.hi));
+                int low=Voltage.low(c,d.id),high=Voltage.high(c,d.id);
+                for(int i:pending){
+                    Store.Event off=events.get(i),on=events.get(i+1);
+                    long previousOn=i>0?events.get(i-1).time:0;
+                    VoltageOutagePolicy.Evidence sample=VoltageOutagePolicy.latestSample(off.time,on.time,previousOn,samples,low,high,d.name);
+                    if(sample==null)continue;
+                    String key=ManualOutages.key(off.time,on.time);
+                    VoltageOutagePolicy.Evidence current=result.get(key);
+                    if(current==null||sample.time>current.time)result.put(key,sample);
+                }
+            }
+        }
         // Explicit voltage marks are independent of the automatic evidence and time limits.
         for(int i=0;i+1<events.size();i++){
             Store.Event off=events.get(i),on=events.get(i+1);
@@ -69,6 +98,6 @@ final class VoltageOutages {
     }
     static String description(VoltageOutagePolicy.Evidence e){
         if(e.userAssigned)return "Через напругу · позначено вручну";
-        return "Ймовірно через напругу · "+(e.source.isEmpty()?"":e.source+" · ")+Voltage.format(e.volts)+" · "+(e.zone<0?"нижній":"верхній")+" поріг "+e.limit+" В · "+TimelinePanel.fmt(e.time,"HH:mm:ss");
+        return "Ймовірно через напругу · "+(e.source.isEmpty()?"":e.source+" · ")+Voltage.format(e.volts)+" · "+(e.zone<0?"нижній":"верхній")+" поріг "+e.limit+" В · "+(e.minuteSample?"хвилинний замір "+TimelinePanel.fmt(e.time,"HH:mm"):TimelinePanel.fmt(e.time,"HH:mm:ss"));
     }
 }
