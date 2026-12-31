@@ -330,14 +330,12 @@ final class Autonomy {
         String key=activeId(a);
         LinearLayout card=a.compactTile(a.body,false,6,6,0f),header=a.horizontal();
         TextView title=a.text("Прогноз станції",14,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));a.press(title,()->open(a,key));
-        TextView devices=smallButton(a,"Пристрої",()->AutonomyLoadUi.quickDevices(a));
-        devices.setTextSize(11);devices.setMinHeight(a.dp(32));devices.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));devices.setSingleLine(true);
-        LinearLayout.LayoutParams devicesLp=new LinearLayout.LayoutParams(-2,-2);devicesLp.rightMargin=a.dp(3);header.addView(devices,devicesLp);
-        TextView adjust=smallButton(a,"Уточнити %",()->correctCharge(a));
-        adjust.setTextSize(11);adjust.setMinHeight(a.dp(32));adjust.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));
-        LinearLayout.LayoutParams adjustLp=new LinearLayout.LayoutParams(-2,-2);adjustLp.rightMargin=a.dp(4);header.addView(adjust,adjustLp);
-        TextView add=smallButton(a,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
-        add.setTextSize(11);add.setMinHeight(a.dp(32));add.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));header.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(header);
+        homeAction(a,header,"Пристрої",()->AutonomyLoadUi.quickDevices(a));
+        homeActionDivider(a,header);
+        homeAction(a,header,"Уточнити %",()->correctCharge(a));
+        homeActionDivider(a,header);
+        homeAction(a,header,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
+        card.addView(header);
         a.autonomyForecastValue=a.text("",a.isGlass()?29:22,a.YELLOW,true);
         a.press(a.autonomyForecastValue,()->correctCharge(a));
         if(a.isGlass()){
@@ -349,6 +347,20 @@ final class Autonomy {
         a.autonomyForecastMeter=new AppTheme.Meter(a);LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,a.dp(6));meter.topMargin=a.dp(4);card.addView(a.autonomyForecastMeter,meter);
         a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
         AutonomyForecast.updateHome(a);
+    }
+    // Compact text-only actions on the home forecast; other screens keep their buttons.
+    private static void homeAction(MainActivity a,LinearLayout header,String label,Runnable action){
+        TextView v=a.text(label,12,a.WHITE,true);
+        a.center(v);v.setSingleLine(true);v.setMinHeight(a.dp(32));
+        v.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));
+        a.press(v,action);header.addView(v,new LinearLayout.LayoutParams(-2,-2));
+    }
+    private static void homeActionDivider(MainActivity a,LinearLayout header){
+        View divider=new View(a);divider.setBackgroundColor(a.EDGE);
+        divider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(1),a.dp(14));
+        lp.gravity=Gravity.CENTER_VERTICAL;lp.leftMargin=a.dp(2);lp.rightMargin=a.dp(2);
+        header.addView(divider,lp);
     }
     private static void correctCharge(MainActivity a){
         Modal modal=new Modal(a,"Уточнити заряд станції");

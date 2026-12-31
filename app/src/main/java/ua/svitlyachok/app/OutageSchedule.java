@@ -112,11 +112,11 @@ final class OutageSchedule {
             LinearLayout row=a.horizontal();row.setBaselineAligned(false);if(a.isGlass())row.setBackground(AppTheme.inset(a));else{a.raised(row,false,false);row.setElevation(a.dp(3));}if(current){android.graphics.drawable.GradientDrawable highlight=a.gradient(false,true);highlight.setStroke(a.dp(2),a.YELLOW);row.setBackground(highlight);row.setContentDescription("Поточний інтервал за графіком "+clock(w.from)+" – "+clock(w.to));}else if(past)row.setAlpha(.62f);
             row.setPadding(a.dp(dense?4:10),a.dp(dense?2:roomy?7:4),a.dp(dense?4:10),a.dp(dense?2:roomy?7:4));
             int timeSize=dense?14:a.isGlass()?18:roomy?25:22;
-            int currentDurationSize=current?Math.round(durationSize*1.25f):durationSize;
-            int rowHeight=a.dp(current?Math.round(normalRowHeight*1.20f):normalRowHeight);
-            if(current)timeSize=Math.round(timeSize*1.25f);
-            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,rowHeight,dense?0.60f:0.70f));
-            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),currentDurationSize,a.WHITE,current);dur.setSingleLine(true);dur.setHorizontallyScrolling(false);dur.setAutoSizeTextTypeUniformWithConfiguration(dense?8:10,currentDurationSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(0,rowHeight,dense?0.40f:0.30f));
+            int currentDurationSize=current?Math.round(durationSize*1.50f):durationSize;
+            int rowHeight=a.dp(current?Math.round(normalRowHeight*1.40f):normalRowHeight);
+            if(current)timeSize=Math.round(timeSize*1.50f);
+            TextView time=centered(clock(w.from)+" – "+clock(w.to),timeSize,current?a.YELLOW:w.tentative?a.MUTED:a.YELLOW,true);time.setMaxLines(1);time.setHorizontallyScrolling(false);time.setAutoSizeTextTypeUniformWithConfiguration(dense?9:12,timeSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);row.addView(time,new LinearLayout.LayoutParams(0,rowHeight,dense?0.60f:0.64f));
+            TextView dur=a.text((w.tentative?"? ":"")+durationMinutes(w.to-w.from),currentDurationSize,a.WHITE,current);dur.setSingleLine(true);dur.setHorizontallyScrolling(false);dur.setAutoSizeTextTypeUniformWithConfiguration(dense?8:10,currentDurationSize,1,android.util.TypedValue.COMPLEX_UNIT_SP);dur.setGravity(android.view.Gravity.END|android.view.Gravity.CENTER_VERTICAL);row.addView(dur,new LinearLayout.LayoutParams(0,rowHeight,dense?0.40f:0.36f));
             if(dense){if(i%2==0){pair=a.horizontal();a.addWeighted(windows,pair,3,1f);}LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.leftMargin=a.dp(i%2==0?0:3);pair.addView(row,lp);if(i==list.size()-1&&i%2==0){LinearLayout.LayoutParams empty=new LinearLayout.LayoutParams(0,1,1);empty.leftMargin=a.dp(3);pair.addView(new View(a),empty);}}
             else a.addWeighted(windows,row,roomy?7:4,1f);
         }
