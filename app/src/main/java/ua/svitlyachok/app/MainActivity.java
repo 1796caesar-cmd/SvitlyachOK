@@ -41,7 +41,7 @@ public class MainActivity extends Activity {
         if(isLight()&&color==ManualOutages.COLOR)return 0xff7946b4;
         return color;
     }
-    TextView autonomyForecastRemaining; AppTheme.Meter autonomyForecastMeter;
+    TextView autonomyForecastRemaining,autonomyForecastUntil; View autonomyForecastUntilDivider; AppTheme.Meter autonomyForecastMeter;
     boolean isGlass(){return glassTheme;}
     int selectedText(){return glassTheme?YELLOW:BG;}
     private void applyTheme(){
@@ -152,7 +152,7 @@ public class MainActivity extends Activity {
         if(page!=renderedPage){autonomyLoadsExpanded=false;autonomyReadingsExpanded=false;autonomyComparisonExpanded=false;autonomyRechargeExpanded=false;autonomyMonitorExpanded=false;autonomyResultsExpanded=false;autonomyHistoryExpanded=false;autonomySeriesLoadExpanded=false;autonomyRechargeHistoryExpanded=false;autonomyChargeExpanded.clear();}
         if(page==4&&openAutonomyMonitor){autonomyMonitorExpanded=true;openAutonomyMonitor=false;}
         renderedPage=page;renderedBackground=backgroundPage;contentScroll=null;outages.detach();stopVoltageAnimation();
-        voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;autonomyForecastRemaining=null;autonomyForecastMeter=null;outageNowLabel=null;
+        voltageValue=null;voltageLabel=null;voltageRefresh=null;socketValues.clear();socketTimes.clear();socketWatts.clear();powerValue=null;autonomyForecastValue=null;autonomyForecastDetail=null;autonomyForecastRemaining=null;autonomyForecastUntil=null;autonomyForecastUntilDivider=null;autonomyForecastMeter=null;outageNowLabel=null;
         root=vertical();root.setClipChildren(true);root.setClipToPadding(true);
         LinearLayout head=horizontal();ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.firefly);if(glassTheme){GradientDrawable clip=new GradientDrawable();clip.setColor(DARK);clip.setCornerRadius(dp(12));logo.setBackground(clip);logo.setClipToOutline(true);}head.addView(logo,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView name=text(page==0?"СвітлячОК":backgroundPage&&page==3?"Фонова робота":diagnosticsPage&&page==3?"Діагностика":tabs[page],23,WHITE,true);name.setPadding(dp(9),0,0,0);head.addView(name,new LinearLayout.LayoutParams(0,-2,1));if(page==1||page==2){View filter=new FilterIcon(this,page==1?historyMask!=0||historyPeriod.period!=0||historyPeriod.offset!=0:period!=0||statOffset!=0);filter.setContentDescription("Фільтр");press(filter,()->showFilter(page==1));head.addView(filter,new LinearLayout.LayoutParams(dp(44),dp(44)));}add(root,head,0);
         body=vertical();

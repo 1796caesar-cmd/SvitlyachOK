@@ -382,6 +382,21 @@ final class AutonomyForecast {
         }
         return new AutonomyMath.Suggestion(100,false,false);
     }
+    /** Use the same instant and remaining time for both parts of the forecast. */
+    private static String homeTime(String prefix,long now,long remaining){
+        String duration=remaining==0?"0 хв":MainActivity.shortDuration(remaining);
+        String text=(prefix.isEmpty()?"":prefix+" ")+"≈ "+duration;
+        if(remaining<0||remaining>Long.MAX_VALUE-now)return text;
+        long end=now+remaining;
+        String clock=OutageSchedule.localTime(end);
+        long today=TimelinePanel.dayStart(now),endDay=TimelinePanel.dayStart(end);
+        if(endDay==TimelinePanel.plus(today,1))clock+=" завтра";
+        else if(endDay!=today){
+            java.text.SimpleDateFormat date=new java.text.SimpleDateFormat("dd.MM",Locale.ROOT);
+            date.setTimeZone(TimeZone.getTimeZone("Europe/Kyiv"));clock+=" "+date.format(new Date(end));
+        }
+        return text+" │ до ≈ "+clock;
+    }
     static void updateHome(MainActivity a){
         if(a.autonomyForecastValue==null||a.autonomyForecastDetail==null||!Autonomy.enabled(a))return;
         sync(a);Result result=current(a);
@@ -400,20 +415,17 @@ final class AutonomyForecast {
         long chargeRemaining=chargeConfirmed&&chargeKnown
                 ?ChargeForecastMath.remainingToFull(e.percent,chargeRates(a,chargingState,Autonomy.read(a),statusEvents,now)):-1;
         String rate=Double.isFinite(e.rate)?String.format(new Locale("uk","UA"),"%.1f %%/год",e.rate):"потрібні заміри";
-        String remaining=e.remaining>=0?"≈ "+MainActivity.duration(e.remaining):"час невідомий";
-        String detail;
-        boolean glass=a.autonomyForecastRemaining!=null;
+        String remaining=e.known()&&e.remaining>=0?homeTime("",now,e.remaining):"час невідомий";
+        String detail,charge;
         if(live){
-            String charge=e.known()?"≈ "+Math.round(e.percent)+"%":"—%";
-            a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+(e.known()?remaining:"час невідомий"));
+            charge=e.known()?"≈ "+Math.round(e.percent)+"%":"—%";
             String start=result.startPercent<0?"Старт невідомий":"Старт "+(result.source==RECHARGE||result.source==CARRY?"≈ ":"")+result.startPercent+"%"+(result.source==ASSUMED?" (умовно)":result.source==MANUAL?" (замір)":"");
             detail=(!MonitorService.visibleConnected?"За останнім статусом · ":"")+start+" · "+(e.known()?rate:result.initial<0?"внесіть замір":Double.isFinite(e.rate)?"уточніть заряд":"немає замірів для набору");
         }else if(charging){
             // During charging, the main time answers a different question:
             // how long until full, not how long it could run on its battery.
-            String charge=chargeKnown?"≈ "+Math.round(e.percent)+"%":"—%";
-            remaining="До 100%: "+(chargeRemaining<0?"розрахунок прогнозу…":chargeRemaining==0?"0 хв":"≈ "+MainActivity.shortDuration(chargeRemaining));
-            a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+remaining);
+            charge=chargeKnown?"≈ "+Math.round(e.percent)+"%":"—%";
+            remaining=chargeRemaining<0?"До 100%: розрахунок прогнозу…":homeTime("До 100%:",now,chargeRemaining);
             detail=!chargeConfirmed?"Заряджання не підтверджено"
                     :chargingState.lowSince>0?"Світло є · перевіряємо завершення заряджання"
                     :"Світло є · заряджається";
@@ -421,17 +433,26 @@ final class AutonomyForecast {
         }else{
             // Explicitly conditional, not a live reading of station charge.
             // The status text stays conditional; colors track the estimated percentage during charging too.
-            String charge=result.initial<0?"—%":"Від "+(result.source==MANUAL||result.source==CARRY||result.source==CHARGING?"≈ ":"")+result.initial+"%";
-            a.autonomyForecastValue.setText(glass?charge:charge+"  ·  "+(result.initial<0?"час невідомий":remaining));
+            charge=result.initial<0?"—%":"Від "+(result.source==MANUAL||result.source==CARRY||result.source==CHARGING?"≈ ":"")+result.initial+"%";
             Store.Event last=last(Store.events(a));
             String status=monitoring(a)&&MonitorService.visibleConnected&&last!=null?
-                    (last.online?"Світло є":"Очікуємо прогноз відключення"):"Статус світла невідомий";
+                    (last.online?"Світло є · якщо зникне зараз":"Очікуємо прогноз відключення"):"Статус світла невідомий";
             detail=status+" · "+(result.source==CHARGING?"заряджається · за статистикою · "+rate:result.source==CARRY?"за попереднім відключенням · "+rate:result.source==UNKNOWN?"внесіть заряд":result.source==ASSUMED&&StationRecharge.enabled(a)?"100% умовно · "+rate:result.source==RECHARGE?"за підзаряджаннями · "+rate:result.source==MANUAL?"за останнім заміром · "+rate:rate);
         }
         double shownPercent=charging&&!chargeKnown?Double.NaN:live?(e.known()?e.percent:Double.NaN):result.initial>=0?(e.known()?e.percent:result.initial):Double.NaN;
         int color=a.chargeColor(colorLevel(a,shownPercent));
         a.autonomyForecastValue.setTextColor(color);
-        if(glass)a.autonomyForecastRemaining.setText(charging||e.known()?remaining:"час невідомий");
+        a.autonomyForecastValue.setText(charge);
+        // Both separators are identical views, not font-dependent glyphs.
+        int split=remaining.indexOf(" │ ");
+        String duration=split<0?remaining:remaining.substring(0,split);
+        String until=split<0?"":remaining.substring(split+3);
+        if(a.autonomyForecastRemaining!=null)a.autonomyForecastRemaining.setText(duration);
+        if(a.autonomyForecastUntil!=null){
+            a.autonomyForecastUntil.setText(until);
+            a.autonomyForecastUntil.setVisibility(until.isEmpty()?android.view.View.GONE:android.view.View.VISIBLE);
+        }
+        if(a.autonomyForecastUntilDivider!=null)a.autonomyForecastUntilDivider.setVisibility(until.isEmpty()?android.view.View.GONE:android.view.View.VISIBLE);
         if(a.autonomyForecastMeter!=null)a.autonomyForecastMeter.setPercent(shownPercent,color);
         a.autonomyForecastDetail.setText(detail+" · "+(result.load.known?result.load.devices.isEmpty()?"без пристроїв":android.text.TextUtils.join(", ",result.load.devices.values()):"пристрої не задано"));
     }

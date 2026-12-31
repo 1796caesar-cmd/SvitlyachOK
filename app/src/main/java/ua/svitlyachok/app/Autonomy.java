@@ -329,23 +329,38 @@ final class Autonomy {
     static void home(MainActivity a){
         String key=activeId(a);
         LinearLayout card=a.compactTile(a.body,false,6,6,0f),header=a.horizontal();
-        TextView title=a.text("Прогноз станції",14,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));a.press(title,()->open(a,key));
+        TextView title=a.text("Прогноз станції",14,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         homeAction(a,header,"Пристрої",()->AutonomyLoadUi.quickDevices(a));
         homeActionDivider(a,header);
         homeAction(a,header,"Уточнити %",()->correctCharge(a));
         homeActionDivider(a,header);
         homeAction(a,header,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
         card.addView(header);
-        a.autonomyForecastValue=a.text("",a.isGlass()?29:22,a.YELLOW,true);
-        a.press(a.autonomyForecastValue,()->correctCharge(a));
-        if(a.isGlass()){
-            LinearLayout values=a.horizontal();values.setGravity(Gravity.CENTER_VERTICAL);
-            a.autonomyForecastValue.setMaxLines(2);values.addView(a.autonomyForecastValue,new LinearLayout.LayoutParams(0,-2,1));
-            a.autonomyForecastRemaining=a.text("",16,a.WHITE,true);a.autonomyForecastRemaining.setGravity(Gravity.END);a.autonomyForecastRemaining.setMaxLines(2);
-            values.addView(a.autonomyForecastRemaining,new LinearLayout.LayoutParams(-2,-2));a.add(card,values,3);
-        }else a.add(card,a.autonomyForecastValue,1);
+        // A single read-only row: charge and time estimates centered within their columns.
+        LinearLayout values=a.horizontal();values.setBaselineAligned(false);
+        a.autonomyForecastValue=a.text("",27,a.YELLOW,true);
+        a.center(a.autonomyForecastValue);
+        a.autonomyForecastValue.setSingleLine(true);
+        a.autonomyForecastValue.setHorizontallyScrolling(false);
+        a.autonomyForecastValue.setAutoSizeTextTypeUniformWithConfiguration(12,27,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        values.addView(a.autonomyForecastValue,new LinearLayout.LayoutParams(0,-1,0.28f));
+        homeActionDivider(a,values);
+        a.autonomyForecastRemaining=a.text("",20,a.WHITE,true);
+        a.center(a.autonomyForecastRemaining);
+        a.autonomyForecastRemaining.setSingleLine(true);
+        a.autonomyForecastRemaining.setHorizontallyScrolling(false);
+        a.autonomyForecastRemaining.setAutoSizeTextTypeUniformWithConfiguration(10,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        values.addView(a.autonomyForecastRemaining,new LinearLayout.LayoutParams(0,-1,0.40f));
+        a.autonomyForecastUntilDivider=homeActionDivider(a,values);
+        a.autonomyForecastUntil=a.text("",20,a.WHITE,true);
+        a.center(a.autonomyForecastUntil);
+        a.autonomyForecastUntil.setSingleLine(true);
+        a.autonomyForecastUntil.setHorizontallyScrolling(false);
+        a.autonomyForecastUntil.setAutoSizeTextTypeUniformWithConfiguration(10,20,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        values.addView(a.autonomyForecastUntil,new LinearLayout.LayoutParams(0,-1,0.32f));
+        card.addView(values,new LinearLayout.LayoutParams(-1,a.dp(35)));
         a.autonomyForecastMeter=new AppTheme.Meter(a);LinearLayout.LayoutParams meter=new LinearLayout.LayoutParams(-1,a.dp(6));meter.topMargin=a.dp(4);card.addView(a.autonomyForecastMeter,meter);
-        a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
+        a.autonomyForecastDetail=a.text("",12,a.MUTED,false);a.center(a.autonomyForecastDetail);a.autonomyForecastDetail.setMaxLines(2);a.autonomyForecastDetail.setEllipsize(android.text.TextUtils.TruncateAt.END);a.add(card,a.autonomyForecastDetail,1);
         AutonomyForecast.updateHome(a);
     }
     // Compact text-only actions on the home forecast; other screens keep their buttons.
@@ -355,12 +370,12 @@ final class Autonomy {
         v.setPadding(a.dp(4),a.dp(3),a.dp(4),a.dp(3));
         a.press(v,action);header.addView(v,new LinearLayout.LayoutParams(-2,-2));
     }
-    private static void homeActionDivider(MainActivity a,LinearLayout header){
+    private static View homeActionDivider(MainActivity a,LinearLayout header){
         View divider=new View(a);divider.setBackgroundColor(a.EDGE);
         divider.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(a.dp(1),a.dp(14));
         lp.gravity=Gravity.CENTER_VERTICAL;lp.leftMargin=a.dp(2);lp.rightMargin=a.dp(2);
-        header.addView(divider,lp);
+        header.addView(divider,lp);return divider;
     }
     private static void correctCharge(MainActivity a){
         Modal modal=new Modal(a,"Уточнити заряд станції");
