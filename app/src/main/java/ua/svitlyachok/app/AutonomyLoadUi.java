@@ -21,6 +21,38 @@ final class AutonomyLoadUi {
         if(!load.known)return "Навантаження не зазначене";
         return load.devices.isEmpty()?"Пристрої не увімкнені":android.text.TextUtils.join(" · ",load.devices.values());
     }
+    static void quickDevices(MainActivity a){
+        ArrayList<AutonomyLoadStore.Device> profile=AutonomyLoadStore.profile(a);
+        Autonomy.Modal modal=new Autonomy.Modal(a,"Пристрої станції");
+        modal.add(a.text("Оберіть пристрої, що живляться від станції.",13,a.MUTED,false),6);
+        ArrayList<Switch> switches=new ArrayList<>();
+        for(AutonomyLoadStore.Device d:profile){
+            Switch sw=toggle(a,d.name,d.on);switches.add(sw);modal.add(sw,3);
+        }
+        if(profile.isEmpty()){
+            modal.add(a.text("Пристрої ще не додано.",13,a.MUTED,false),8);
+            modal.add(Autonomy.smallButton(a,"+ Додати пристрій",()->{modal.dialog.dismiss();editDevice(a,null);}),8);
+            modal.show();return;
+        }
+        TimelinePanel.summaryLine(a,modal.panel,6);
+        modal.add(a.text("Як застосувати зміни?",14,a.WHITE,true),3);
+        RadioGroup group=new RadioGroup(a);group.setOrientation(RadioGroup.VERTICAL);
+        RadioButton now=new RadioButton(a),begin=new RadioButton(a);
+        now.setId(View.generateViewId());begin.setId(View.generateViewId());
+        now.setText("З цього моменту");begin.setText("Перерахувати з початку");
+        int[][] states={new int[]{android.R.attr.state_checked},new int[]{}};
+        ColorStateList colors=new ColorStateList(states,new int[]{a.YELLOW,a.MUTED});
+        for(RadioButton b:new RadioButton[]{now,begin}){b.setTextColor(a.WHITE);b.setTextSize(14);b.setButtonTintList(colors);b.setMinHeight(a.dp(42));group.addView(b);}
+        group.check(now.getId());modal.add(group,4);
+        modal.add(a.text("З початку — для поточного відключення та активної серії; з цього моменту — попередній набір зберігається. Заміри заряду не змінюються.",12,a.MUTED,false),3);
+        modal.actions("Зберегти",()->{
+            ArrayList<AutonomyLoadStore.Device> selected=new ArrayList<>();
+            for(int i=0;i<profile.size();i++){AutonomyLoadStore.Device d=profile.get(i);selected.add(new AutonomyLoadStore.Device(d.id,d.name,switches.get(i).isChecked()));}
+            AutonomyForecast.changeDevices(a,selected,group.getCheckedRadioButtonId()==begin.getId());
+            modal.dialog.dismiss();a.render();
+        });
+        modal.show();
+    }
     static void profile(MainActivity a,String active){
         List<AutonomyLoadStore.Device> devices=AutonomyLoadStore.profile(a);
         int enabled=0;for(AutonomyLoadStore.Device d:devices)if(d.on)enabled++;

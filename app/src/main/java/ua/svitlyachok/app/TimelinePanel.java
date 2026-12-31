@@ -140,7 +140,7 @@ final class TimelinePanel {
         if(voltageMs>0)a.add(totals,a.text("Через напругу: "+outageDuration(voltageMs)+" (окремо від відключень світла)",12,VoltageOutages.COLOR,false),4);
         if(unknown>0)a.add(totals,a.text("Без підтверджених даних: "+outageDuration(unknown)+" (не входить у підсумки)",12,a.MUTED,false),4);
         if(daily!=null){
-            LinearLayout list=a.tile(a.body,false);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;long end=Math.min(plus(first,1),now);
+            LinearLayout list=a.tile(a.body,false);a.jumpToStats(list,2);list.addView(a.text("Фактичні відключення",18,a.WHITE,true));boolean any=false;long end=Math.min(plus(first,1),now);
             for(int i=intervals.size()-1;i>=0;i--){ManualOutages.Interval v=intervals.get(i);long f=Math.max(first,v.from),t=Math.min(end,v.to);if(t<=f)continue;
                 long observed=0;for(Segment seg:daily)if(seg.color==v.color())observed+=Math.max(0,Math.min(t,seg.to)-Math.max(f,seg.from));
                 if(observed==0&&!v.complete)continue;any=true;int color=v.manual?ManualOutages.COLOR:v.voltage!=null?VoltageOutages.COLOR:a.YELLOW;

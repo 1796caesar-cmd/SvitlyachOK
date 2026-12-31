@@ -329,12 +329,15 @@ final class Autonomy {
     static void home(MainActivity a){
         String key=activeId(a);
         LinearLayout card=a.compactTile(a.body,false,6,6,0f),header=a.horizontal();
-        TextView title=a.text("Прогноз станції",15,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));a.press(title,()->open(a,key));
+        TextView title=a.text("Прогноз станції",14,a.WHITE,true);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));a.press(title,()->open(a,key));
+        TextView devices=smallButton(a,"Пристрої",()->AutonomyLoadUi.quickDevices(a));
+        devices.setTextSize(11);devices.setMinHeight(a.dp(32));devices.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));devices.setSingleLine(true);
+        LinearLayout.LayoutParams devicesLp=new LinearLayout.LayoutParams(-2,-2);devicesLp.rightMargin=a.dp(3);header.addView(devices,devicesLp);
         TextView adjust=smallButton(a,"Уточнити %",()->correctCharge(a));
-        adjust.setTextSize(12);adjust.setMinHeight(a.dp(32));adjust.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));
+        adjust.setTextSize(11);adjust.setMinHeight(a.dp(32));adjust.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));
         LinearLayout.LayoutParams adjustLp=new LinearLayout.LayoutParams(-2,-2);adjustLp.rightMargin=a.dp(4);header.addView(adjust,adjustLp);
         TextView add=smallButton(a,key.isEmpty()?"Почати":"+ %",()->{if(key.isEmpty()){open(a,"");entry(a,Mode.START,null,"");}else entry(a,Mode.ADD,null,key);});
-        add.setTextSize(12);add.setMinHeight(a.dp(32));add.setPadding(a.dp(7),a.dp(3),a.dp(7),a.dp(3));header.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(header);
+        add.setTextSize(11);add.setMinHeight(a.dp(32));add.setPadding(a.dp(5),a.dp(3),a.dp(5),a.dp(3));header.addView(add,new LinearLayout.LayoutParams(-2,-2));card.addView(header);
         a.autonomyForecastValue=a.text("",a.isGlass()?29:22,a.YELLOW,true);
         a.press(a.autonomyForecastValue,()->correctCharge(a));
         if(a.isGlass()){

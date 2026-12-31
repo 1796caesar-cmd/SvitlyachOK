@@ -67,12 +67,22 @@ final class VoltageGraph {
         int bucket=a.period==0?1:a.period==1?10:30;
         ArrayList<TimelinePanel.Segment> power=TimelinePanel.segments(Store.events(a),Collections.emptyList(),first,last,now);
         ArrayList<Series> series=new ArrayList<>();int index=0;
-        LinearLayout card=a.tile(a.body,false);card.addView(a.text("Графік напруги",19,a.WHITE,true));
+        LinearLayout card=a.tile(a.body,false);a.jumpToStats(card,1);card.addView(a.text("Графік напруги",19,a.WHITE,true));
+        List<Sockets.Device> devices=Sockets.all(a);
+        if(!a.voltageSocket.isEmpty()&&Sockets.get(a,a.voltageSocket)==null)a.voltageSocket="";
+        if(devices.size()>1){
+            ArrayList<String> names=new ArrayList<>(),ids=new ArrayList<>();names.add("Усі розетки");ids.add("");
+            for(Sockets.Device d:devices){names.add(d.name);ids.add(d.id);}
+            String selected=a.voltageSocket.isEmpty()?"Усі розетки":Sockets.name(a,a.voltageSocket);
+            a.add(card,a.button(selected+"  ▾",false,()->new android.app.AlertDialog.Builder(a).setTitle("Графік напруги").setItems(names.toArray(new String[0]),(dialog,which)->{a.voltageSocket=ids.get(which);a.voltageZoom.reset();a.render();}).show()),4);
+        }
         a.add(card,a.text("Середнє за "+bucket+" хв · вертикальні риски — мінімум/максимум",12,a.MUTED,false),6);
-        for(Sockets.Device d:Sockets.all(a)){
+        for(Sockets.Device d:devices){
+            int color=a.seriesColor(index,Sockets.color(index));index++;
+            if(!a.voltageSocket.isEmpty()&&!d.id.equals(a.voltageSocket))continue;
             List<TimelinePanel.Segment> coverage=d.id.equals(Sockets.primary(a))?power:Collections.emptyList();
             ArrayList<VoltageSamples.Point> points=aggregate(VoltageSamples.read(a,d.id,first,Math.min(last,now),1),bucket,coverage);
-            Series item=new Series(d,points,coverage,Voltage.low(a,d.id),Voltage.high(a,d.id),a.seriesColor(index,Sockets.color(index)));index++;series.add(item);
+            Series item=new Series(d,points,coverage,Voltage.low(a,d.id),Voltage.high(a,d.id),color);series.add(item);
             a.add(card,a.text("— "+d.name+" · пороги "+item.low+"–"+item.high+" В",14,item.color,true),5);
         }
         if(series.isEmpty()){a.add(card,a.text("Додайте розетку в налаштуваннях.",14,a.MUTED,false),9);return;}

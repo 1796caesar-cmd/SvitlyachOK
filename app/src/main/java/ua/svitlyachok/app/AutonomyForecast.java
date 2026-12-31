@@ -19,6 +19,7 @@ final class AutonomyForecast {
         long outage,manualAt,carryAt,carryOff;
         int initial=100,source=ASSUMED,manualPercent=-1;
         double exact=100,carryPercent=-1;
+        boolean preserveLoadChanges=false;
         final List<AutonomyComparison.Change> changes=new ArrayList<>();
     }
     static final class Result {
@@ -50,7 +51,7 @@ final class AutonomyForecast {
             JSONObject o=new JSONObject(Store.prefs(c).getString(KEY,"{}"));
             state.outage=o.optLong("outage");state.initial=Math.max(0,Math.min(100,o.optInt("initial",100)));state.source=o.optInt("source",state.initial==100?ASSUMED:MANUAL);
             state.manualAt=o.optLong("manualAt");state.manualPercent=o.optInt("manualPercent",-1);
-            state.exact=o.optDouble("exact",state.initial);
+            state.exact=o.optDouble("exact",state.initial);state.preserveLoadChanges=o.optBoolean("preserveLoadChanges",false);
             state.carryAt=o.optLong("carryAt");state.carryOff=o.optLong("carryOff");state.carryPercent=o.optDouble("carryPercent",-1);
             JSONArray list=o.optJSONArray("changes");if(list!=null)for(int i=0;i<list.length();i++){
                 JSONObject change=list.getJSONObject(i);Map<String,String> map=new LinkedHashMap<>();
@@ -64,7 +65,7 @@ final class AutonomyForecast {
         try{
             JSONArray changes=new JSONArray();
             for(AutonomyComparison.Change ch:state.changes)changes.put(new JSONObject().put("at",ch.at).put("known",ch.load.known).put("devices",new JSONObject(ch.load.devices)));
-            Store.prefs(c).edit().putString(KEY,new JSONObject().put("outage",state.outage).put("initial",state.initial).put("source",state.source).put("manualAt",state.manualAt).put("manualPercent",state.manualPercent).put("exact",state.exact).put("carryAt",state.carryAt).put("carryOff",state.carryOff).put("carryPercent",state.carryPercent).put("changes",changes).toString()).apply();
+            Store.prefs(c).edit().putString(KEY,new JSONObject().put("outage",state.outage).put("initial",state.initial).put("source",state.source).put("manualAt",state.manualAt).put("manualPercent",state.manualPercent).put("exact",state.exact).put("carryAt",state.carryAt).put("carryOff",state.carryOff).put("carryPercent",state.carryPercent).put("preserveLoadChanges",state.preserveLoadChanges).put("changes",changes).toString()).apply();
         }catch(JSONException ignored){}
     }
     private static Store.Event last(List<Store.Event> events){return events.isEmpty()?null:events.get(events.size()-1);}
@@ -91,7 +92,7 @@ final class AutonomyForecast {
         }
         // A switch is only a hypothesis about the whole outage until a manual
         // series starts. Recorded readings/series are never retroactively relabelled.
-        boolean tracked=hasManualTracking(c,readings,e.time,now);
+        boolean tracked=state.preserveLoadChanges||hasManualTracking(c,readings,e.time,now);
         if(AutonomyForecastMath.reviseLoads(state.changes,e.time,now,tracked,current))changed=true;
         // Choose the newest known anchor: actual, calculated restoration,
         // or observed full charge. A charge start is no longer a reason to
@@ -124,6 +125,28 @@ final class AutonomyForecast {
         if((sent&(1<<(tier-1)))==0&&notice(c,result,e.time,tier)){
             prefs.edit().putLong(ALERT_AT,e.time).putInt(ALERT_MASK,sent|ChargeLevels.sentMask(tier)).apply();
         }
+    }
+    /** Explicit user choice: change the estimate from the outage boundary,
+     * or retain elapsed load history and append one change at the time of saving. */
+    static synchronized void changeDevices(Context c,List<AutonomyLoadStore.Device> devices,boolean fromStart){
+        // Capture the previous selection before changing the active profile.
+        sync(c);
+        long now=System.currentTimeMillis();
+        List<Store.Event> events=Store.events(c);Store.Event e=last(events);
+        State state=read(c);
+        AutonomyLoadStore.saveProfile(c,devices,Autonomy.activeId(c),now,fromStart);
+        if(e!=null&&!e.online&&e.time<=now&&state.outage==e.time){
+            AutonomyComparison.Load selected=AutonomyLoadStore.load(devices);
+            if(fromStart){
+                state.changes.clear();state.changes.add(new AutonomyComparison.Change(e.time,selected));
+            }else{
+                AutonomyForecastMath.reviseLoads(state.changes,e.time,now,true,selected);
+            }
+            // A subsequent periodic sync must not replace a deliberate history
+            // with the current selection when there is no manual measurement series.
+            state.preserveLoadChanges=true;save(c,state);
+        }
+        sync(c);
     }
     private static boolean hasManualTracking(Context c,List<Autonomy.Reading> readings,long outage,long now){
         for(AutonomySession run:Autonomy.runs(c).values())if(AutonomyForecastMath.overlapsOutage(run,outage,now))return true;

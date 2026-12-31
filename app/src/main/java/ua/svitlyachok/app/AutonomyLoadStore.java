@@ -59,13 +59,18 @@ final class AutonomyLoadStore {
     }
     /** Update the reusable selection, and append a timestamped snapshot only
      * if an actual load change occurred during an active series. */
-    static void saveProfile(Context c,List<Device> devices,String active,long now){
+    static void saveProfile(Context c,List<Device> devices,String active,long now){saveProfile(c,devices,active,now,false);}
+    static void saveProfile(Context c,List<Device> devices,String active,long now,boolean fromStart){
         SharedPreferences.Editor editor=Store.prefs(c).edit().putString(PROFILE,encodeProfile(devices));
         if(active!=null&&!active.isEmpty()){
             Map<String,List<AutonomyComparison.Change>> all=history(c);
             List<AutonomyComparison.Change> events=all.computeIfAbsent(active,k->new ArrayList<>());
             AutonomyComparison.Load next=load(devices);
-            if(events.isEmpty()||!events.get(events.size()-1).load.same(next)){
+            AutonomySession run=fromStart?Autonomy.runs(c).get(active):null;
+            if(run!=null&&run.active()){
+                events.clear();events.add(new AutonomyComparison.Change(run.from,next));
+                editor.putString(HISTORY,encodeHistory(all));
+            }else if(events.isEmpty()||!events.get(events.size()-1).load.same(next)){
                 long at=events.isEmpty()?now:Math.max(now,events.get(events.size()-1).at);
                 // Multiple changes at exactly the same instant belong to a single state.
                 if(!events.isEmpty()&&events.get(events.size()-1).at==at)events.remove(events.size()-1);
